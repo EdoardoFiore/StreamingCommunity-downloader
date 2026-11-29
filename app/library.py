@@ -325,7 +325,9 @@ def placed_numbers(association: Association, media_type: str, season, episode):
     An anime has no seasons at its source — everything is season 1 — so its
     season is 1 plus the offset. None when the numbers cannot be placed.
     """
-    native = 1 if media_type == ANIME else int(season or 1)
+    from app.core.paths import season_or_first
+
+    native = 1 if media_type == ANIME else season_or_first(season)
     placed_season = native + association.season_offset
     placed_episode = shift_episode(episode, association.episode_offset)
     if placed_season < 0 or placed_episode is None:

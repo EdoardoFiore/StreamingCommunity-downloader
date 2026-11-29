@@ -210,6 +210,41 @@ def test_a_genuinely_new_season_is_still_queued(client, panel, monkeypatch):
     assert len(request_models.list_all()) == 3
 
 
+def test_specials_published_before_season_zero_was_read_are_not_queued(client, panel, monkeypatch):
+    """#49: season 0 was dropped everywhere, so a watch older than migration v12
+    has never seen an S00 key. Its specials must become baseline, once, while a
+    genuinely new episode of another season in the same cycle is still queued."""
+    from app import db
+    from app.core import tv
+
+    bob = _user("bob", Permission.REQUEST)
+    watch_id = _follow(client, _login(client, bob)).json()["id"]
+    db.execute("INSERT INTO jf_watch_specials_pending(watch_id) VALUES(?)", (watch_id,))
+    monkeypatch.setattr(tv, "get_season_numbers", lambda *a, **k: [0, 1, 2])
+
+    result = poller.run_poll_cycle()
+
+    assert result["new"] == 3                     # S02 only
+    assert {r.season for r in request_models.list_all()} == {2}
+    assert {"S00E1", "S00E2", "S00E3"} <= watch_models.seen_keys(watch_id)
+    assert not watch_models.specials_pending(watch_id)
+
+
+def test_a_special_published_on_a_current_watch_is_queued(client, panel, monkeypatch):
+    """A watch with no pending baseline - followed after v12 - treats a new
+    special like any other new episode."""
+    from app.core import tv
+
+    bob = _user("bob", Permission.REQUEST)
+    _follow(client, _login(client, bob))
+    monkeypatch.setattr(tv, "get_season_numbers", lambda *a, **k: [0, 1])
+
+    result = poller.run_poll_cycle()
+
+    assert result["new"] == 3
+    assert {r.season for r in request_models.list_all()} == {0}
+
+
 def test_a_stale_year_is_corrected_before_a_new_episode_lands(client, panel):
     """A follow from before #21 stored the latest season's year; every new
     episode would otherwise keep landing in that folder (#24)."""

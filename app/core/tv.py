@@ -76,7 +76,8 @@ def season_numbers(props: dict) -> list[int]:
         except (TypeError, ValueError):
             continue
     if numbers:
-        return sorted(n for n in numbers if n > 0)
+        # Season 0 is real: the specials and extras (#49), Jellyfin's Season 00.
+        return sorted(n for n in numbers if n >= 0)
     return list(range(1, int(props.get("seasons_count") or 0) + 1))
 
 

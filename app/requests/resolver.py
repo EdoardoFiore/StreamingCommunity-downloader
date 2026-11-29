@@ -106,14 +106,14 @@ def destination_path(request: models.Request, templates: dict | None = None) -> 
                                              and not _single_file(request)):
             return series_episode_path(
                 request.media_type, request.external_id, output_dir, request.title,
-                request.season or 1, request.episode_number or "1", request.year,
+                paths.season_or_first(request.season), request.episode_number or "1", request.year,
                 anime_type=request.anime_type,
             )
     if request.media_type == FILM:
         return paths.film_path(output_dir, request.title, request.year, templates)
     if request.media_type == EPISODE:
         return paths.episode_path(
-            output_dir, request.title, request.season or 1,
+            output_dir, request.title, paths.season_or_first(request.season),
             request.episode_number or "1", request.year, templates,
         )
     return paths.anime_path(
@@ -322,7 +322,7 @@ def _destinations(request: models.Request) -> list[str]:
     if request.media_type == EPISODE:
         output_dir = library_dir(EPISODE)
         return episode_candidates(
-            output_dir, request.title, request.season or 1, request.episode_number or "1",
+            output_dir, request.title, paths.season_or_first(request.season), request.episode_number or "1",
             series_years(output_dir, request.title, request.year, exclude=_rejected(request)),
         )
     if request.media_type == ANIME and paths.is_anime_series(request.anime_type):
@@ -564,7 +564,7 @@ def _season_episodes(request: models.Request, domain: str, token: str) -> list[d
     version = get_domain_version(domain) or ""
     episodes = get_info_season(
         int(request.external_id), request.slug or "", domain, version, token,
-        request.season or 1,
+        paths.season_or_first(request.season),
     )
     if not episodes:
         raise LinkDead(f"stagione {request.season} non più disponibile")
@@ -656,7 +656,7 @@ def resolve(request: models.Request) -> Resolution:
         def submit():
             return job_manager.submit_episode(
                 int(request.external_id), episodes, index, domain, token,
-                request.title, request.season or 1, tmdb_id=tmdb_id, **common,
+                request.title, paths.season_or_first(request.season), tmdb_id=tmdb_id, **common,
             )
 
         return Resolution(available=available, submit=submit)

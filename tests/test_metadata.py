@@ -106,6 +106,24 @@ def test_season_numbers_follow_the_list_and_its_holes():
     assert tv.season_numbers(props) == [1, 2, 3, 4, 10, 11, 12, 13, 14]
 
 
+def test_season_zero_is_a_season():
+    """#49, Battlestar Galactica as the site serves it: the specials are season 0,
+    counted in seasons_count, and were dropped from every enumeration."""
+    props = {"seasons_count": 5, "seasons": [{"number": n} for n in (0, 1, 2, 3, 4)]}
+    assert tv.season_numbers(props) == [0, 1, 2, 3, 4]
+
+
+def test_season_zero_is_not_season_one():
+    from app.core import paths
+    from app.watches import poller
+
+    assert paths.season_or_first(0) == 0
+    assert paths.season_or_first(None) == 1
+    assert poller.episode_key("tv", 0, "2") == "S00E2"
+    assert paths.episode_path("/lib", "Battlestar Galactica", 0, "1", 2004).endswith(
+        "Season 00/Battlestar Galactica S00E01.mkv")
+
+
 def test_reading_the_props_costs_one_request(title_page):
     tv.get_title_props(1, "test-series", "v1", "example.test")
     assert len(title_page) == 1

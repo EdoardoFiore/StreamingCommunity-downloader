@@ -113,11 +113,12 @@ function routeFromHash() {
     // Re-entering the same title must not refetch it.
     if (_tp && _tp.type === type && String(_tp.id) === id) {
       showPage('detail');
-      if (season > 0 && season !== _tp.season) tpLoadSeason(season);
+      // >= 0: season 0 is the specials (#49), a real season to land on.
+      if (season >= 0 && season !== _tp.season) tpLoadSeason(season);
       return;
     }
     loadTitlePage({ page: 'detail', type, id, slug: slug || '',
-                    season: season > 0 ? season : 1 });
+                    season: season >= 0 ? season : null });
     return;
   }
 

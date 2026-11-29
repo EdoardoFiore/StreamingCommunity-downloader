@@ -39,7 +39,7 @@ def _interval_seconds() -> int:
 
 def episode_key(media_type: str, season, episode_number) -> str:
     if media_type == models.TV:
-        return f"S{int(season or 1):02d}E{episode_number}"
+        return f"S{paths.season_or_first(season):02d}E{episode_number}"
     return f"E{episode_number}"
 
 
@@ -234,11 +234,11 @@ def _submit_direct(watch: models.Watch, season, number) -> str:
     domain = resolver.current_domain()
     version = get_domain_version(domain) or ""
     token = get_token(tv_id, domain)
-    episodes = get_info_season(tv_id, watch.slug or "", domain, version, token, season or 1)
+    episodes = get_info_season(tv_id, watch.slug or "", domain, version, token, paths.season_or_first(season))
     for index, episode in enumerate(episodes or []):
         if str(episode["n"]) == str(number):
             return job_manager.submit_episode(
-                tv_id, episodes, index, domain, token, watch.title, season or 1, **common,
+                tv_id, episodes, index, domain, token, watch.title, paths.season_or_first(season), **common,
             )
     raise RuntimeError(f"episodio S{season}E{number} non più presente sulla fonte")
 
@@ -375,6 +375,26 @@ def _rebaseline_phantom_seasons(watch: models.Watch, episodes, seen: set[str],
     return True
 
 
+def _baseline_specials(watch: models.Watch, fresh: list) -> list:
+    """Seed season 0 for a watch made before it was enumerated (#49).
+
+    Until then specials were dropped everywhere, so this watch's ledger has
+    never held an S00 key and every special already published would look new.
+    They are marked seen once, as following the series today would have done;
+    a special published after this cycle is new as usual. Anything outside
+    season 0 in ``fresh`` is left alone - it is genuinely new.
+    """
+    if watch.media_type != models.TV or not models.specials_pending(watch.id):
+        return fresh
+    specials = [key for key, _ in fresh if (m := _KEY_SEASON.match(key)) and int(m.group(1)) == 0]
+    models.seed_seen(watch.id, specials)
+    models.clear_specials_pending(watch.id)
+    if specials:
+        logger.info("Watch %s (%s): %d special(s) already published marked as seen",
+                    watch.id, watch.title, len(specials))
+    return [(key, ep) for key, ep in fresh if key not in specials]
+
+
 def poll_watch(watch: models.Watch) -> dict:
     """Check one series. Returns a small summary, mostly for tests and logs.
 
@@ -390,6 +410,7 @@ def poll_watch(watch: models.Watch) -> dict:
     fresh = [(key, ep) for key, ep in episodes if key not in seen]
     if _rebaseline_phantom_seasons(watch, episodes, seen, fresh):
         fresh = []
+    fresh = _baseline_specials(watch, fresh)
     # Only when something new is about to land: the year decides where it
     # goes, and a quiet cycle has no use for the lookup.
     if fresh:
