@@ -214,7 +214,7 @@ function renderResultCards(items, container, baseIndex,
     card.className = wrapperClass;
     card.dataset.idx = String(idx);
     const posterHtml = posterUrl
-      ? `<img src="${posterUrl}" alt="" onerror="posterError(this)">`
+      ? `<img src="${escapeHtml(posterUrl)}" alt="" onerror="posterError(this)">`
       : '';
     // Movie cards carry no status ribbon: a movie can be requested again
     // freely (denied/failed/cancelled never block it), so a "richiesto" chip
@@ -425,7 +425,7 @@ function _renderHeroArt(items) {
     picked.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
   }
   art.innerHTML = picked
-    .map(i => `<span style="background-image:url('${encodeURI(posterUrl(i))}')"></span>`)
+    .map(i => `<span style="background-image:${escapeHtml(cssUrl(posterUrl(i)))}"></span>`)
     .join('');
 }
 

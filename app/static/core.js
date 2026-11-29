@@ -172,7 +172,17 @@ function scPrompt(msg, defaultVal='') {
 
 function escapeHtml(s) {
   if (!s) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+// A URL as a CSS url() value. encodeURI leaves ' ( ) alone, so on its own it
+// lets a source-supplied image URL close url('...') and write CSS of its own
+// (GHSA-gqxx-2fh9-9hh8). The result still goes through escapeHtml when it
+// lands in a style attribute: the HTML parser decodes it before CSS sees it.
+function cssUrl(u) {
+  const safe = encodeURI(String(u)).replace(/['()]/g,
+    c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return `url("${safe}")`;
 }
 function formatSize(bytes) {
   if (bytes == null) return '—';
