@@ -369,7 +369,7 @@ function _tpRenderHero() {
   const art = document.getElementById('th-art');
   const src = _tp.meta?.backdrop;
   if (src) {
-    art.style.backgroundImage = `url("${encodeURI(src)}")`;
+    art.style.backgroundImage = cssUrl(src);
     art.classList.add('is-loaded');
   } else {
     art.style.backgroundImage = '';
@@ -600,7 +600,7 @@ function _tpRenderTrailer() {
   const url = _tp.meta?.trailer_url;
   if (!url) { card.hidden = true; return; }
   card.hidden = false;
-  const still = _tp.meta?.backdrop ? `style="background-image:url('${encodeURI(_tp.meta.backdrop)}')"` : '';
+  const still = _tp.meta?.backdrop ? `style="background-image:${escapeHtml(cssUrl(_tp.meta.backdrop))}"` : '';
   document.getElementById('th-trailer').innerHTML =
     `<button class="th-trailer-facade" ${still} data-action="tp:trailer" aria-label="Riproduci il trailer"></button>`;
 }
