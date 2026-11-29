@@ -181,7 +181,10 @@ anything under a mounted static directory is readable by unauthenticated visitor
   as S05-S09. `tv.get_season_numbers()` is the enumeration everywhere, and `get_info_season()`
   refuses a page whose `loadedSeason.number` is not the one asked. Watch ledgers seeded before
   the fix hold those phantom seasons; `poller._rebaseline_phantom_seasons()` drops them and
-  re-seeds instead of queueing the real seasons as new.
+  re-seeds instead of queueing the real seasons as new. **Season 0 is a season** — the specials,
+  Jellyfin's `Season 00` (#49) — so never `season or 1`: `paths.season_or_first()` defaults only
+  `None`. Ledgers from before it was enumerated get their S00 baseline once, through the
+  `jf_watch_specials_pending` rows migration v12 wrote.
 - **A page payload is unescaped exactly once.** BeautifulSoup decodes HTML entities in
   attribute values itself — the `data-page` on both sources — so there is no
   `html.unescape()` on top, and adding one

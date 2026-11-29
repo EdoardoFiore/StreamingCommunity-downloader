@@ -152,6 +152,15 @@ def _extension(override: str | None) -> str:
     return _container_extension(override)
 
 
+def season_or_first(season) -> int:
+    """A season number, 1 when there is none.
+
+    Never ``season or 1``: season 0 is where the source keeps specials and
+    extras, Jellyfin's ``Season 00`` (#49), and ``or`` filed it as season 1.
+    """
+    return 1 if season is None or season == "" else int(season)
+
+
 def _values(title: str, year=None, season=None, episode=None) -> dict:
     values = {"title": title, "year": "" if year in (None, "", 0) else str(year)}
     if season is not None:

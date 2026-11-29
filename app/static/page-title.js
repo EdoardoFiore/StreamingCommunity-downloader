@@ -71,7 +71,7 @@ async function loadTitlePage(route) {
       cast: [], directors: [],
     } : null,
     // From the address when a link named one, so a reload of S03 is S03.
-    season: route.season || 1,
+    season: route.season ?? 1,
     episodes: [],
     // AnimeUnity's related titles - sequels, films, OVAs - from its own page.
     related: [],
@@ -143,9 +143,9 @@ async function loadTitlePage(route) {
     await metaReady;
     if (token !== _tpToken) return;
     // The address may name a season (#s=3); one the title does not have, or
-    // none, opens the first it does - which is not always 1.
+    // none, opens the default - which is not always 1.
     const seasons = _tpSeasons();
-    await tpLoadSeason(seasons.includes(route.season) ? route.season : (seasons[0] || 1), token);
+    await tpLoadSeason(seasons.includes(route.season) ? route.season : _tpDefaultSeason(), token);
   }
   else if (route.type === 'anime') await _tpLoadAnime(token, metaReady);
 }
@@ -223,6 +223,13 @@ function _tpSeasons() {
   return _tp.seasonNumbers.length
     ? _tp.seasonNumbers
     : Array.from({ length: _tp.seasonsCount }, (_, i) => i + 1);
+}
+
+// The season a title opens on: the first regular one. Season 0 holds the
+// specials (#49) and sorts first, but nobody opening a series means those.
+function _tpDefaultSeason() {
+  const seasons = _tpSeasons();
+  return seasons.find(n => n > 0) ?? seasons[0] ?? 1;
 }
 
 // ── Episodes ──────────────────────────────────────────────────────────────────
@@ -623,7 +630,7 @@ function _tpRenderEpisodes() {
   const pills = _tp.type === 'tv' && _tp.seasonsCount > 1
     ? `<div class="th-season-pills">${_tpSeasons()
         .map(n => `<button class="th-season-pill${n === _tp.season ? ' active' : ''}"
-          data-action="tp:season" data-n="${n}">S${String(n).padStart(2, '0')}</button>`).join('')}</div>` : '';
+          data-action="tp:season" data-n="${n}">${n === 0 ? 'Speciali' : `S${String(n).padStart(2, '0')}`}</button>`).join('')}</div>` : '';
 
   // Batching is a download privilege; a requester asks episode by episode.
   // The verb follows the schedule field, so the button says what will happen.
@@ -652,7 +659,7 @@ function _tpRenderEpisodes() {
   }
 
   const head = `<div class="th-season-bar">
-      <span class="th-season-label">${_tp.type === 'anime' ? 'Episodi' : `Stagione ${_tp.season}`}</span>
+      <span class="th-season-label">${_tp.type === 'anime' ? 'Episodi' : (_tp.season === 0 ? 'Speciali' : `Stagione ${_tp.season}`)}</span>
       ${pills}
       <span class="th-season-batch">${batch}</span>
     </div>`;
@@ -1053,6 +1060,6 @@ registerActions({
 registerPageHash('detail', {
   read: () => (_tp ? {
     extra: [_tp.type, _tp.id, _tp.slug || ''],
-    params: { s: _tp.season !== _tpSeasons()[0] ? _tp.season : null },
+    params: { s: _tp.season !== _tpDefaultSeason() ? _tp.season : null },
   } : {}),
 });

@@ -540,6 +540,22 @@ def _v11_anime_versions(conn: sqlite3.Connection, fresh: bool):
         logger.info("Set the followed version on %d anime watch(es)", len(rows))
 
 
+# Season 0 (specials, extras) used to be dropped from every enumeration (#49),
+# so no ledger seeded before this holds a single S00 key: left alone, every
+# special already published would arrive as new on the next cycle. The rows say
+# which watches still need that baseline; the poller seeds S00 and deletes the
+# row. A table rather than a column because only watches existing today need
+# it - one followed from now on is seeded with S00 at follow time.
+_V12_SPECIALS_BASELINE = [
+    """
+    CREATE TABLE jf_watch_specials_pending (
+        watch_id INTEGER PRIMARY KEY REFERENCES jf_series_watch(id) ON DELETE CASCADE
+    )
+    """,
+    "INSERT INTO jf_watch_specials_pending(watch_id) SELECT id FROM jf_series_watch WHERE media_type = 'tv'",
+]
+
+
 Migration = list[str] | Callable[[sqlite3.Connection, bool], None]
 
 MIGRATIONS: list[Migration] = [
@@ -554,6 +570,7 @@ MIGRATIONS: list[Migration] = [
     _V9_FOLLOWER_LANGUAGES,
     _V10_LIBRARY_FOLDERS,
     _v11_anime_versions,
+    _V12_SPECIALS_BASELINE,
 ]
 
 

@@ -369,6 +369,17 @@ def seed_seen(watch_id: int, episode_keys: list[str]) -> None:
         )
 
 
+def specials_pending(watch_id: int) -> bool:
+    """Whether this watch predates season 0 being enumerated (#49, migration v12)."""
+    return db.query_one(
+        "SELECT 1 FROM jf_watch_specials_pending WHERE watch_id = ?", (watch_id,)
+    ) is not None
+
+
+def clear_specials_pending(watch_id: int) -> None:
+    db.execute("DELETE FROM jf_watch_specials_pending WHERE watch_id = ?", (watch_id,))
+
+
 def forget_seen(watch_id: int, episode_keys: list[str]) -> None:
     if not episode_keys:
         return
