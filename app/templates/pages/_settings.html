@@ -304,6 +304,64 @@
       </div>
 
       <div class="settings-pane" data-settings-pane="download" style="display:none">
+      <!-- ── Orari dei download (#54) ──────────────────────────────────── -->
+      <div class="settings-section" id="download-window-section">
+        <p class="settings-section-label">Orari dei download</p>
+        <p class="settings-section-hint">
+          Le ore in cui un download in attesa pu&ograve; partire. Un download gi&agrave; avviato
+          quando l'orario finisce arriva in fondo &mdash; l'episodio o il film &mdash; e i
+          successivi aspettano la prossima ora consentita. Un download programmato parte
+          all'ora scelta anche fuori da questi orari, e passa davanti alla coda; lo stesso
+          vale per &laquo;Avvia ora&raquo; nella pagina dei download.
+        </p>
+        <label class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" id="dw-enabled">
+          <span class="form-check-label">Limita i download a questi orari</span>
+        </label>
+        <div class="dw-presets mb-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="dw:preset" data-preset="nights">Tutte le notti (00&ndash;07)</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="dw:preset" data-preset="all">Sempre</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="dw:preset" data-preset="none">Svuota</button>
+        </div>
+        <div class="dw-scroll">
+          <div class="dw-grid" id="dw-grid" aria-label="Ore consentite per giorno della settimana"></div>
+        </div>
+        <div class="dw-legend">
+          <span><i class="dw-swatch is-on"></i>Download consentiti</span>
+          <span><i class="dw-swatch"></i>In attesa</span>
+          <span class="dw-hint">Trascina per dipingere; il nome di un giorno o un'ora cambia tutta la riga o colonna.</span>
+        </div>
+        <div class="form-text" id="dw-zone"></div>
+        <div class="settings-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="dw:save" id="save-dw-btn">
+            Salva orari
+          </button>
+          <div id="dw-feedback" class="form-text"></div>
+        </div>
+      </div>
+
+      <!-- ── Lingue predefinite (#55) ──────────────────────────────────── -->
+      <div class="settings-section">
+        <p class="settings-section-label">Lingue predefinite</p>
+        <p class="settings-section-hint">
+          Le tracce gi&agrave; selezionate quando apri un titolo, per i download e per le
+          richieste. Si possono sempre cambiare titolo per titolo. L'ordine dell'audio
+          conta: la prima lingua &egrave; la traccia principale del file, e per un anime
+          &egrave; la versione scelta. I sottotitoli forzati, se il titolo non li ha,
+          lasciano il posto a quelli completi della stessa lingua.
+        </p>
+        <label class="form-label">Audio</label>
+        <div class="dl-lang-chips mb-3" id="dl-default-audio"></div>
+        <label class="form-label">Sottotitoli</label>
+        <div class="dl-lang-chips" id="dl-default-subs"></div>
+        <div class="settings-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="dl:saveDefaults" id="save-dl-defaults-btn">
+            Salva lingue
+          </button>
+          <div id="dl-defaults-feedback" class="form-text"></div>
+        </div>
+      </div>
+
       <!-- ── Performance download ──────────────────────────────────────── -->
       <div class="settings-section">
         <p class="settings-section-label">Download</p>

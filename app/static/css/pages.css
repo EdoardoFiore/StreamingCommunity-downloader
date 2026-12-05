@@ -1388,3 +1388,68 @@
     }
     .settings-page .nav-tabs::-webkit-scrollbar { display: none; }
     .settings-page .nav-tabs .nav-link { white-space: nowrap; }
+
+    /* ── Download window (#54) ──────────────────────────────
+       A week by twenty-four hours, painted like a backup job's
+       schedule: blue where a download may start. */
+    .dw-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dw-scroll { overflow-x: auto; padding-bottom: 4px; }
+    .dw-grid {
+      display: grid;
+      grid-template-columns: 44px repeat(24, minmax(22px, 1fr));
+      gap: 2px;
+      min-width: 620px;
+      user-select: none;
+      touch-action: none;
+    }
+    .dw-grid.is-disabled { opacity: .45; }
+    .dw-head, .dw-day {
+      font-family: var(--font-mono, monospace);
+      font-size: 10px;
+      color: var(--text-muted);
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+    .dw-day { justify-content: flex-start; padding-left: 2px; font-size: 11px; }
+    .dw-head:hover, .dw-day:hover { color: var(--text); background: var(--bg-hover); }
+    .dw-cell {
+      height: 22px;
+      border-radius: 3px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .dw-cell:hover { border-color: var(--border-strong); }
+    .dw-cell.is-on { background: var(--accent); border-color: var(--accent-ring); }
+    .dw-legend {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+      margin-top: 8px; font-size: 12px; color: var(--text-sub);
+    }
+    .dw-legend .dw-hint { color: var(--text-muted); }
+    .dw-swatch {
+      display: inline-block; width: 12px; height: 12px; margin-right: 6px;
+      vertical-align: -2px; border-radius: 3px;
+      background: var(--bg-raised); border: 1px solid var(--border-mid);
+    }
+    .dw-swatch.is-on { background: var(--accent); border-color: var(--accent-ring); }
+
+    /* Default languages (#55): toggles, numbered in the order picked. */
+    .dl-lang-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .dl-lang-chip .dl-lang-n {
+      font-family: var(--font-mono, monospace);
+      font-size: 10px; margin-left: 6px; opacity: .8;
+    }
+
+    /* The downloads page while the window holds the line. */
+    .dl-window-note {
+      display: flex; align-items: center; gap: 8px;
+      margin: 0 0 12px; padding: 8px 12px;
+      border: 1px solid var(--yellow-ring);
+      background: var(--yellow-dim);
+      color: var(--yellow);
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .dl-window-note[hidden] { display: none; }
+    .dl-window-note a { color: inherit; text-decoration: underline; }

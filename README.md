@@ -120,7 +120,11 @@
 - Jellyfin library path configuration, and an optional **library refresh when a download lands**
 - **Post-download webhooks** with a body template
 - **Configurable file and folder names**
-- Scheduled downloads
+- Scheduled downloads, and **download hours**: a weekly grid of when downloads may start, so
+  they run at night without scheduling each one
+- **Default audio and subtitle languages**, preselected on every title
+- **Already in the library?** A film already there with the tracks you picked is not fetched again;
+  one missing a track is, keeping the tracks it had
 - **Follow a series or anime** and get new episodes as the source publishes them
 - **Notifications to Discord, Telegram, ntfy and anything else Apprise speaks**, with per-channel
   event selection
@@ -130,13 +134,29 @@
 - Request queue with approval, preserving the audio and subtitle tracks the requester chose
 - Request status on the search result cards, and an in-app notification bell
 - MCP server for AI agents (Claude Code, Cursor, …): search, download, follow series and work the request queue
-- Docker ready
+- Docker, git or zip install, each with a one-command update
 
 ---
 
-## Quick Start
+## Installation and updates
+
+Three ways to run the panel. Pick one; each updates differently.
+
+| | Install | Update |
+|---|---|---|
+| **[Docker](#docker-recommended)** (recommended) | the compose file | `docker compose pull` + `up -d`, or **Aggiorna ora** with the `updater` service |
+| **[Git](#git)** | `git clone` | `python update.py` |
+| **[Zip](#zip)** | the release zip | `python update.py` |
+
+Whichever you choose, set the source domain in **Impostazioni** on first use: it is not shipped,
+because it rotates. The panel is then at `http://localhost:8000`.
+
+Only a published release is ever installed by any of the three: the image is built from `v*` tags,
+and `update.py` reads the latest release, never the tip of `main`.
 
 ### Docker (recommended)
+
+**Install**
 
 ```bash
 curl -O https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downloader/main/docker-compose.template.yml
@@ -144,16 +164,24 @@ curl -O https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downlo
 docker compose -f docker-compose.template.yml up -d
 ```
 
-The panel is available at `http://localhost:8000`. Set the source domain in **Impostazioni** on first
-use: it is not shipped in the image, because it rotates.
-
-The image is published to GitHub Container Registry on every push to `main`:
+The image is published to GitHub Container Registry by every release tag, as `latest` and as the
+version number:
 
 ```
 ghcr.io/edoardofiore/streamingcommunity-downloader:latest
+ghcr.io/edoardofiore/streamingcommunity-downloader:2.10.0
 ```
 
-### Running as your own user
+**Update**, from the folder holding the compose file:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Or press **Aggiorna ora** in the panel, if you add the `updater` service described below.
+
+#### Running as your own user
 
 By default the container runs as root, so the files it downloads belong to root. To have them
 belong to you instead, uncomment `user:` in the compose file with your uid and gid (`id -u`,
@@ -174,7 +202,56 @@ If it still cannot write its config or its temp folder, the panel does not start
 the uid and every path it is missing. A library it cannot write is only a warning — it may be a
 network mount that comes up later — but downloads into it will fail.
 
-### Trying a branch before it is released
+#### Updating from the panel (optional)
+
+By default the dialog shows the commands to run, `docker compose pull` and `docker compose up -d`.
+For an **Aggiorna ora** button instead, add the `updater` service to your compose file: an existing
+deployment has to edit it, because a running container cannot give itself a new service. The three
+commented blocks are in [`docker-compose.template.yml`](docker-compose.template.yml):
+
+```yaml
+services:
+  web:
+    volumes:
+      - updater_socket:/run/scpanel-updater:ro
+  updater:
+    image: ghcr.io/edoardofiore/streamingcommunity-downloader-updater:latest
+    network_mode: none
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${PWD}:${PWD}:ro
+      - updater_socket:/run/scpanel-updater
+    restart: unless-stopped
+volumes:
+  updater_socket:
+```
+
+Run `docker compose up -d` once, **from the folder holding the file**.
+
+> **This service mounts the Docker socket, which is root on the host.** It has no network and does
+> one thing: pull the image your file names for `web`, and recreate that service. The panel never
+> touches the socket; it talks to the service over a Unix socket in the shared volume, with no port
+> and no parameters. On a panel running without login, every visitor can press the button, though
+> only when a new release is out and no download is running.
+
+What to expect:
+
+- **Downloads first.** The update is refused while a download is running, queued or paused, because
+  restarting would lose them. Scheduled downloads survive.
+- **A copy of the database** is saved beside it as `panel.db.pre-update`, overwritten each time.
+  Migrations only go forward: going back to an older image needs this file.
+- **No automatic rollback.** If the new version does not start, the dialog says so after a while and
+  `docker compose logs web` has the reason.
+- **A pinned tag stays pinned.** With `:2.6.0` in the file the pull changes nothing and the dialog
+  says so. The same happens for a few minutes after a release, while its image is being built.
+- **It updates the panel, not itself.** Update the `updater` service with the usual commands.
+- **One extra restart is possible.** When the host's Compose is a different version from the
+  service's, the first manual `docker compose up -d` after an update can recreate `web` once, on the
+  same image. Run it when no download is active.
+- **Not for every setup.** Stacks with no folder on the host (Portainer, for one) cannot use this
+  service, and neither can a file relying on variables exported in your shell instead of `.env`.
+
+#### Trying a branch before it is released
 
 The release image, `latest` included, is published only by a `v*` tag, so following it means getting
 releases and nothing else. A push to `main` runs the tests and publishes nothing.
@@ -200,21 +277,7 @@ It listens on `http://localhost:8001` so it can run alongside the release panel.
 config directory: **database migrations only run forwards**, so pointing a dev image at the
 production config volume upgrades the real database with no way back.
 
-### From source
-
-```bash
-git clone https://github.com/EdoardoFiore/StreamingCommunity-downloader.git
-cd StreamingCommunity-downloader
-pip install -r requirements.txt
-python main.py
-
-pip install -r requirements-dev.txt   # tests only
-pytest -q
-```
-
-**Prerequisites:** Python ≥ 3.11, FFmpeg.
-
-### Upgrading from v1
+#### Upgrading from v1
 
 v1 is the panel before the Jellyfin login existed. **Pulling the new image changes nothing by
 default**: a panel that was running without a login keeps running without one. You will see the
@@ -235,6 +298,105 @@ image: ghcr.io/edoardofiore/streamingcommunity-downloader:1.0.0
 If you were running the `-jellyfin` image from the development branch, change the `image:` line to
 the main one above — that package is frozen and no longer built. Nothing else changes: the variables
 and the `/app/config` volume are the same, so `panel.db` and your users carry over as they are.
+
+### Git
+
+**Prerequisites:** Python ≥ 3.11, FFmpeg (`ffprobe` too, recommended).
+
+**Install**
+
+```bash
+git clone https://github.com/EdoardoFiore/StreamingCommunity-downloader.git
+cd StreamingCommunity-downloader
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
+.venv/bin/python main.py                       # Windows: .venv\Scripts\python main.py
+```
+
+A clone sits on `main`, which can hold changes no release has announced yet. To run exactly a
+release, check out its tag: `git checkout v2.10.0`.
+
+**Update:** stop the panel, run the updater with the same Python, start the panel again.
+
+```bash
+.venv/bin/python update.py            # asks before changing anything
+.venv/bin/python update.py --check    # only says whether a newer release exists
+```
+
+On a clone it fetches the tags and checks out the latest release's (`git checkout vX.Y.Z`, a
+detached HEAD). It refuses if you have changed tracked files, rather than carry the change along or
+stop halfway. Done by hand, it is:
+
+```bash
+git fetch --tags
+git checkout vX.Y.Z
+.venv/bin/pip install -r requirements.txt
+```
+
+**Tests**
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+### Zip
+
+For a machine without git.
+
+**Prerequisites:** Python ≥ 3.11, FFmpeg (`ffprobe` too, recommended).
+
+**Install:** from the [Releases page](https://github.com/EdoardoFiore/StreamingCommunity-downloader/releases/latest)
+download **Source code (zip)**, extract it, and from the extracted folder:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
+.venv/bin/python main.py                       # Windows: .venv\Scripts\python main.py
+```
+
+**Update:** stop the panel, run the updater with the same Python, start the panel again.
+
+```bash
+.venv/bin/python update.py            # asks before changing anything
+.venv/bin/python update.py --check    # only says whether a newer release exists
+```
+
+It downloads the latest release and replaces the panel's files with it. **Files that release
+deleted are deleted too**, so nothing from an older version is left behind to be imported by
+mistake; it keeps a list of what it installed in `.update-manifest.json` so that only files that
+came from a release are ever removed. Anything you added to the folder stays.
+
+An install older than 2.10.0 has no `update.py` yet: download
+[`update.py`](https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downloader/main/update.py)
+into the panel's folder and run it once. It reads which version you have and works out from that
+release which files are stale.
+
+### What `update.py` never touches
+
+On both git and zip installs:
+
+- `data.json`, `panel.db`, `schedule.json`, `tmp/`, `videos/` and the virtualenv are never written
+  or removed.
+- The database is copied to `panel.db.pre-update` first, overwritten each time. A new release may
+  migrate it, and migrations only go forward: going back to an older version needs this file.
+- After the files, it reinstalls `requirements.txt` with the Python that ran it.
+
+It warns if something answers on the panel's port, since updating under a running panel loses its
+downloads, and on Windows some files are locked. Inside a container it refuses and points to the
+Docker commands. There is no button for it in the panel: on a panel running without login every
+visitor could press it, and it would run `pip` on your server.
+
+### New version notices
+
+The panel asks GitHub for newer releases shortly after it starts and every 6 hours after that. When
+there is one, a badge appears beside the version number in the sidebar, for users who can manage
+settings, and opens the release notes of every version you are behind, with the commands for your
+kind of install. The check installs nothing.
+
+**Impostazioni → Aggiornamenti** shows the last check, checks on demand and turns the periodic check
+off. It is the one call the panel makes that downloading does not need. It sends GitHub your address
+and the panel's version, as any request to it would, and needs no token.
 
 ---
 
@@ -464,67 +626,6 @@ There is no "run a command" hook, deliberately: on a panel running without login
 to every visitor, and a command would hand them a shell. A webhook can point at your own network —
 that is how it reaches Jellyfin — so the panel reports only whether the call succeeded, never what
 came back.
-
----
-
-## New versions
-
-The panel asks GitHub for newer releases shortly after it starts and every 6 hours after that. When
-there is one, a badge appears beside the version number in the sidebar, for users who can manage
-settings, and opens the release notes of every version you are behind. The check installs nothing.
-
-**Impostazioni → Aggiornamenti** shows the last check, checks on demand and turns the periodic check
-off. It is the one call the panel makes that downloading does not need. It sends GitHub your address
-and the panel's version, as any request to it would, and needs no token.
-
-### Updating from the panel (optional)
-
-By default the dialog shows the commands to run, `docker compose pull` and `docker compose up -d`.
-For an **Aggiorna ora** button instead, add the `updater` service to your compose file: an existing
-deployment has to edit it, because a running container cannot give itself a new service. The three
-commented blocks are in [`docker-compose.template.yml`](docker-compose.template.yml):
-
-```yaml
-services:
-  web:
-    volumes:
-      - updater_socket:/run/scpanel-updater:ro
-  updater:
-    image: ghcr.io/edoardofiore/streamingcommunity-downloader-updater:latest
-    network_mode: none
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${PWD}:${PWD}:ro
-      - updater_socket:/run/scpanel-updater
-    restart: unless-stopped
-volumes:
-  updater_socket:
-```
-
-Run `docker compose up -d` once, **from the folder holding the file**.
-
-> **This service mounts the Docker socket, which is root on the host.** It has no network and does
-> one thing: pull the image your file names for `web`, and recreate that service. The panel never
-> touches the socket; it talks to the service over a Unix socket in the shared volume, with no port
-> and no parameters. On a panel running without login, every visitor can press the button, though
-> only when a new release is out and no download is running.
-
-What to expect:
-
-- **Downloads first.** The update is refused while a download is running, queued or paused, because
-  restarting would lose them. Scheduled downloads survive.
-- **A copy of the database** is saved beside it as `panel.db.pre-update`, overwritten each time.
-  Migrations only go forward: going back to an older image needs this file.
-- **No automatic rollback.** If the new version does not start, the dialog says so after a while and
-  `docker compose logs web` has the reason.
-- **A pinned tag stays pinned.** With `:2.6.0` in the file the pull changes nothing and the dialog
-  says so. The same happens for a few minutes after a release, while its image is being built.
-- **It updates the panel, not itself.** Update the `updater` service with the usual commands.
-- **One extra restart is possible.** When the host's Compose is a different version from the
-  service's, the first manual `docker compose up -d` after an update can recreate `web` once, on the
-  same image. Run it when no download is active.
-- **Not for every setup.** Stacks with no folder on the host (Portainer, for one) cannot use this
-  service, and neither can a file relying on variables exported in your shell instead of `.env`.
 
 ---
 

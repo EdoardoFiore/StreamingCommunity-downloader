@@ -80,7 +80,9 @@ function _renderUpdateAction() {
   if (canInstall) { hint.hidden = true; return; }
   const commands = _updateInfo.install === 'docker'
     ? 'docker compose pull\ndocker compose up -d'
-    : 'git pull\npip install -r requirements.txt\n# poi riavvia il pannello';
+    // update.py, not "git pull": a pull brings commits no release announced,
+    // and an install from the zip has no git at all (#57).
+    : '# a pannello fermo, con il Python che lo esegue\npython update.py\n# poi riavvia il pannello';
   const problem = updater?.problem
     ? `<p class="settings-warn">L'aggiornamento dal pannello non è disponibile: ${escapeHtml(updater.problem)}</p>`
     : '';

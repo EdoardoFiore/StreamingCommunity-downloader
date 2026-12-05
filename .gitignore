@@ -23,3 +23,5 @@ panel.db-shm
 # Not committed: the source domain rotates, so a baked-in value ships stale.
 data.json
 schedule.json
+# Written by update.py on an install from the release zip
+.update-manifest.json

@@ -97,7 +97,8 @@ request before any route runs.
 - `auth.py` — the single token: stored hashed, owned by whoever generated it
 - `tools.py` — the tools, each a thin call into an existing route handler
 
-**`app/`** — `jobs.py` (thread pool, `DownloadSlots`, SSE broadcast), `downloads_notify.py` (notifications
+**`app/`** — `jobs.py` (thread pool, `DownloadSlots`, SSE broadcast), `download_window.py` (the
+weekly hours downloads may start in, #54), `downloads_notify.py` (notifications
 for downloads that skipped the queue, one summary per season/series), `downloads_hooks.py`
 (post-download webhooks and the Jellyfin library refresh), `library.py` (the registry of which
 folder holds which title; endpoints in `routers/library.py`, UI in `static/library.js`), `schedule.py`, `db.py`,
@@ -241,6 +242,19 @@ anything under a mounted static directory is readable by unauthenticated visitor
   leaving jobs already waiting under the old limit beside new ones under the new (3 → 5 could run
   8). A waiting job carries a `queue_seq` ticket, broadcast as `job_queued`; the page numbers the
   "In attesa" list by it, so a new way into a slot that skips the line breaks a promise on screen.
+- **The download window gates starting, never running (#54).** `download_window.is_open()` is
+  `DownloadSlots`' gate: while it says no, only `priority` jobs take a slot — a schedule at its time
+  (`_fire_job`) and "Avvia ora" on a waiting job (`fire_now`) — and they also go ahead of the line,
+  which is ordered by `(not priority, queue_seq)`. A download running when the window closes
+  finishes; the next episode waits. Nothing announces an opening, so a waiter re-checks every
+  `RECHECK_SECONDS`. The grid is judged in the timezone the browser saved with it, never the
+  container's (usually UTC); `tzdata` is a requirement because Windows has no zone database. A
+  window that cannot be read restricts nothing, and one with no hours cannot be switched on.
+- **A direct film download asks the library first (#56).** `resolver.film_on_disk()` is the
+  request path's own check (file *and* tracks): a complete file answers 409 `in_library` unless
+  `force`, which only a person's confirmation sets; a file missing a chosen track is re-downloaded
+  with the chosen tracks *plus* the ones it already holds, since the new file replaces it.
+  Episodes keep their own presence-only "solo mancanti" (#30).
 - **Pausing is per batch and never touches a running download (#43).** A job mid-download holds a
   vixcloud token issued when it started; a job still waiting asks for its own when it starts, so
   only those are held back. A paused job leaves the line *and its executor thread* — `parked`
@@ -396,6 +410,12 @@ anything under a mounted static directory is readable by unauthenticated visitor
   so the update button could install commits no release announced. `main` now runs the tests and
   builds nothing; other branches publish to the `-dev` packages. Merging is not shipping: tag it.
   `.gitlab-ci.yml` is a separate pipeline and still also builds its default branch.
+- **An install without Docker updates through `update.py`, run by a person (#57).** Stdlib only,
+  since it runs when the dependencies are what is changing. Only `releases/latest` with a plain
+  `vX.Y.Z` tag, never a branch; a clone checks out that tag, a zip install is replaced file by file
+  and loses what the release dropped, tracked in `.update-manifest.json` so only files that came
+  from a release are ever deleted. Runtime state (`PROTECTED_*`) is never written. No panel button
+  runs it, for the reason the Docker updater is a separate service.
 - **The panel never holds the Docker socket, and the updater takes no parameters.** `updater/`
   is a separate, optional image: stdlib only, `network_mode: none`, reached over a Unix socket in a
   shared volume, with one verb (`docker compose pull` and `up -d --no-deps` on the panel's service,
@@ -424,7 +444,10 @@ according to `subtitle_mode`. Temp segments go to `tmp/<job_id>/` and are cleane
 ### Quality and languages
 
 Highest available resolution is chosen automatically (1080p → 720p → 480p → 360p). Audio and
-subtitle languages are chosen per download or per request.
+subtitle languages are chosen per download or per request; the title page starts from the defaults
+in Settings › Download (`default_audio_languages` / `default_subtitle_languages`, served to every
+form by `GET /api/download/preferences`, #55). A `forced-xxx` default falls back to the full `xxx`
+track where a title has no forced one.
 
 ### vixcloud quirks
 

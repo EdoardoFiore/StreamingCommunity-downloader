@@ -97,6 +97,10 @@ async function loadTitlePage(route) {
   _tpRender();
   // Which library folder holds this title - for whoever manages the library.
   libRenderTitleCard(route, _tp.name);
+  // The tracks to start with (#55). Cached for the session after the first
+  // title, so this costs a round trip once.
+  await loadDownloadPrefs();
+  if (token !== _tpToken) return;
 
   let metaReady = Promise.resolve();
   if (route.type === 'anime') {
@@ -121,8 +125,9 @@ async function loadTitlePage(route) {
         if (token !== _tpToken) return;
         const audio = dedupeLangs(info.audio);
         const subs = dedupeLangs(info.subtitles);
+        const preferredAudio = preferredAudioSelection(audio);
         const preferred = preferredSubSelection(subs);
-        _tp.audio = audio.map(c => ({ code: c, on: c === 'ita' || audio.length === 1 }));
+        _tp.audio = audio.map(c => ({ code: c, on: preferredAudio.has(c) }));
         _tp.subs  = subs.map(c => ({ code: c, on: preferred.has(c) }));
         _tp.tracksLoaded = true;
         _tpRender();
@@ -180,12 +185,14 @@ function _tpApplyAnime(info) {
 }
 
 // On AnimeUnity each language is a version of its own - a separate stream with
-// its soundtrack inside - so exactly one is chosen, Italian when there is one.
-// A choice already made survives the list growing.
+// its soundtrack inside - so exactly one is chosen: the first default audio
+// language on offer (#55), Italian unless changed. A choice already made
+// survives the list growing.
 function _tpSetAnimeLanguages(langs) {
   const list = dedupeLangs(langs);
   const current = (_tp.audio || []).find(t => t.on)?.code;
-  const pick = list.includes(current) ? current : (list.includes('ita') ? 'ita' : list[0]);
+  const wanted = _defaultAudio().find(c => list.includes(c));
+  const pick = list.includes(current) ? current : (wanted || list[0]);
   _tp.audio = list.map(c => ({ code: c, on: c === pick }));
   _tp.subs = [];
   _tp.tracksLoaded = list.length > 0;
@@ -441,12 +448,18 @@ function _tpRenderCta() {
 
   // Scheduling is part of the download privilege: a requester picks tracks and
   // an approver decides when it runs.
+  // An hour picked here overrides the download window (#54); the window
+  // itself is a setting, one click away for whoever may change it.
+  const windowLink = can('MANAGE_SETTINGS') ? `
+    <a class="th-icon-btn" href="#/settings/download" title="Orari dei download">
+      <i class="ti ti-calendar-time"></i>
+    </a>` : '';
   const sched = can('DOWNLOAD') ? `
-    <label class="th-sched" title="Lascia vuoto per scaricare subito">
+    <label class="th-sched" title="Lascia vuoto per scaricare subito, negli orari dei download. Un orario scelto qui li ignora e passa davanti alla coda.">
       <i class="ti ti-clock"></i>
       <input type="datetime-local" id="th-sched-at" value="${escapeHtml(_tp.scheduledRaw)}"
              data-change="tp:schedule">
-    </label>` : '';
+    </label>${windowLink}` : '';
 
   // An anime requester has nothing batchable to press: every episode is its
   // own request, from the rows below.
@@ -774,19 +787,43 @@ async function tpRequestSeason() {
 
 // ── Tracce audio e sottotitoli ───────────────────────────────────────────────
 
-// Which subtitle tracks start selected.
-//
-// A forced Italian track subtitles only what the Italian audio does not cover
-// - signs, and lines spoken in another language - while a full Italian track
-// repeats dialogue you can already hear. Alongside Italian audio the forced
-// one is almost always what is wanted, so it wins whenever the source has it,
-// and the full track is the fallback rather than the default.
+// Which tracks start selected: the defaults in Settings › Download (#55).
+
+function _defaultAudio() {
+  return _dlPrefs?.audio_languages?.length ? _dlPrefs.audio_languages : ['ita'];
+}
+
+function _defaultSubs() {
+  return _dlPrefs ? (_dlPrefs.subtitle_languages || []) : ['forced-ita', 'eng'];
+}
+
+// The default languages on offer; a title with a single audio track gets it
+// whatever it is, since there is nothing else to download.
+function preferredAudioSelection(codes) {
+  const picked = new Set(_defaultAudio().filter(c => codes.includes(c)));
+  if (!picked.size && codes.length === 1) picked.add(codes[0]);
+  return picked;
+}
+
+// A forced track subtitles only what the audio does not cover - signs, and
+// lines spoken in another language - while a full one repeats dialogue you can
+// already hear. So a "forced-xxx" default takes the forced track when the
+// source has one and falls back to the full "xxx" track when it does not: the
+// rule the page applied to Italian before the defaults were a setting.
+// Sources spell the forced ones loosely ("forced-ita", "forced_ita").
 function preferredSubSelection(codes) {
-  const forcedIta = codes.find(c => /^forced[-_ ]?ita/i.test(c));
+  const forcedOf = c => (c.match(/^forced[-_ ]?(.+)$/i) || [])[1]?.toLowerCase() || null;
   const picked = new Set();
-  if (forcedIta) picked.add(forcedIta);
-  else if (codes.includes('ita')) picked.add('ita');
-  if (codes.includes('eng')) picked.add('eng');
+  for (const want of _defaultSubs()) {
+    const lang = forcedOf(want);
+    if (lang) {
+      const forced = codes.find(c => forcedOf(c) === lang);
+      if (forced) picked.add(forced);
+      else if (codes.includes(lang)) picked.add(lang);
+    } else if (codes.includes(want)) {
+      picked.add(want);
+    }
+  }
   return picked;
 }
 
@@ -846,19 +883,45 @@ async function startFilmDownload(id, title, year=null, scheduledAt=null, audioLa
     if (ok) showPage('my-requests');
     return;
   }
+  const endpoint = scheduledAt ? '/api/download/schedule/film' : '/api/download/film';
+  const body = {
+    id, title, year,
+    audio_languages: audioLangs || ['ita'],
+    subtitle_languages: subLangs || ['ita', 'eng'],
+  };
+  if (scheduledAt) body.scheduled_at = scheduledAt;
+  let data;
   try {
-    const endpoint = scheduledAt ? '/api/download/schedule/film' : '/api/download/film';
-    const body = {
-      id, title, year,
-      audio_languages: audioLangs || ['ita'],
-      subtitle_languages: subLangs || ['ita', 'eng'],
-    };
-    if (scheduledAt) body.scheduled_at = scheduledAt;
-    await api.post(endpoint, body);
-    showToast(scheduledAt
-      ? `Programmato: ${title} — ${new Date(scheduledAt).toLocaleString('it-IT')}`
-      : `Download avviato: ${title}`, 'success', DOWNLOADS_LINK);
-  } catch(e) { showToast(errText(e), 'danger'); }
+    data = await api.post(endpoint, body);
+  } catch (e) {
+    // Already in the library with every track picked (#56): the server says
+    // so instead of downloading it again, and only a person can overrule it.
+    if (!(e instanceof ApiError && e.status === 409 && e.data?.detail?.code === 'in_library')) {
+      showToast(errText(e), 'danger');
+      return;
+    }
+    const present = _filmTracksText(e.data.detail.present);
+    const msg = `${title} è già in libreria${present ? ` (${present})` : ''}. `
+      + 'Scaricarlo di nuovo? Il file esistente verrà sostituito.';
+    if (!await scConfirm(msg)) return;
+    try { data = await api.post(endpoint, { ...body, force: true }); }
+    catch (e2) { showToast(errText(e2), 'danger'); return; }
+  }
+  const added = _filmTracksText(data?.library?.added);
+  const what = added ? `${title}, aggiunge ${added}` : title;
+  const note = await windowNote(scheduledAt);
+  showToast(scheduledAt
+    ? `Programmato: ${what} — ${new Date(scheduledAt).toLocaleString('it-IT')}`
+    : `${note ? 'In coda' : 'Download avviato'}: ${what}${note}`, 'success', DOWNLOADS_LINK);
+}
+
+// "audio Italiano, Inglese · sottotitoli Italiano", or '' when there is nothing.
+function _filmTracksText(tracks) {
+  if (!tracks) return '';
+  const part = (label, codes) => (codes && codes.length)
+    ? `${label} ${codes.map(langName).join(', ')}` : '';
+  return [part('audio', tracks.audio), part('sottotitoli', tracks.subtitles)]
+    .filter(Boolean).join(' · ');
 }
 
 // ── Episode Browser ────────────────────────────────────────────────────────────
@@ -894,7 +957,7 @@ async function startEpisodeDownload(epIndex) {
   if (scheduledAt) body.scheduled_at = scheduledAt;
   try {
     await api.post(endpoint, body);
-    showToast(scheduledAt ? `Programmato: ${label}` : `In coda: ${label}`, 'success');
+    showToast(scheduledAt ? `Programmato: ${label}` : `In coda: ${label}${await windowNote()}`, 'success');
   } catch(e) { showToast(errText(e), 'danger'); }
 }
 
@@ -914,9 +977,10 @@ async function _startBatch(path, body, modalId) {
     return false;
   }
   const skipped = data.skipped ? `, ${data.skipped} già in libreria` : '';
+  const note = await windowNote(body.scheduled_at);
   showToast(
     (body.scheduled_at ? `${data.count} episodi programmati` : `${data.count} episodi in coda`)
-      + skipped,
+      + skipped + note,
     'success',
     DOWNLOADS_LINK,
   );
@@ -996,7 +1060,7 @@ async function startAnimeDownload(epIndex) {
   if (scheduledAt) body.scheduled_at = scheduledAt;
   try {
     await api.post(endpoint, body);
-    showToast(scheduledAt ? `Programmato: ${label}` : `In coda: ${label}`, 'success');
+    showToast(scheduledAt ? `Programmato: ${label}` : `In coda: ${label}${await windowNote()}`, 'success');
   } catch(e) { showToast(errText(e), 'danger'); }
 }
 

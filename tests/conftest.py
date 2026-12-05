@@ -54,6 +54,17 @@ def _own_database(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_download_window():
+    """The window caches its settings for a few seconds (app/download_window.py);
+    one test switching it on must not hold the next one's downloads back."""
+    from app import download_window
+
+    download_window.invalidate()
+    yield
+    download_window.invalidate()
+
+
+@pytest.fixture(autouse=True)
 def _reset_ratelimit():
     """The login backoff in app/auth/ratelimit.py is a module-level dict, not
     DB-backed state, so a fresh test database does not clear it on its own.

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from app import download_window
 from app.config import VIDEOS_DIR, TMP_DIR, get_settings
 from app.progress import DownloadCancelledError, WebProgressBar
 
@@ -158,6 +159,10 @@ class DownloadJob:
     # Cancelled with its batch and its files with it: a download that finishes
     # in the instant after the cancel removes what it just wrote.
     purge: bool = False
+    # A person named the moment this job runs: a schedule reaching its time, or
+    # "Avvia ora" on the downloads page. Such a job ignores the download window
+    # and goes ahead of every ordinary job in the line (#54).
+    priority: bool = False
 
 
 # Rebuilt for every attempt: each belongs to one job id.
@@ -194,14 +199,40 @@ class DownloadSlots:
 
     A waiter leaves the line as soon as its job is cancelled instead of
     holding its place until a slot frees up.
+
+    ``gate`` is the download window (#54): while it says no, only ``priority``
+    jobs may take a slot, and the others keep their places for when it opens.
+    Priority jobs also go first whenever they wait, in their own arrival order,
+    so "next" is always the head of (priority, ticket). The gate decides who may
+    *start*: nothing here ever stops a download already running.
     """
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, gate=None):
         self._cond = threading.Condition()
         self._limit = limit
         self._busy = 0
         self._line: deque = deque()
         self._tickets = 0
+        self._gate = gate or (lambda: True)
+
+    def _gate_open(self) -> bool:
+        try:
+            return bool(self._gate())
+        except Exception:
+            # A window that cannot be read must not stop every download.
+            logger.exception("Download window check failed; letting downloads start")
+            return True
+
+    def _next_up(self) -> Optional["DownloadJob"]:
+        """The job the next free slot goes to, or None when the gate holds all."""
+        open_ = self._gate_open()
+        best = None
+        for job in self._line:
+            if not (job.priority or open_):
+                continue
+            if best is None or (not job.priority, job.queue_seq) < (not best.priority, best.queue_seq):
+                best = job
+        return best
 
     def acquire(self, job: "DownloadJob", on_queued=None) -> bool:
         """Wait for a slot. False when the job was cancelled or paused while
@@ -216,10 +247,12 @@ class DownloadSlots:
             on_queued(job)
         with self._cond:
             try:
-                while not (self._line[0] is job and self._busy < self._limit):
+                while not (self._busy < self._limit and self._next_up() is job):
                     if job.cancel_event.is_set() or job.paused:
                         return False
-                    self._cond.wait()
+                    # Bounded: nothing notifies when the window opens, so a
+                    # waiter has to look at the clock again by itself.
+                    self._cond.wait(timeout=download_window.RECHECK_SECONDS)
                 if job.cancel_event.is_set() or job.paused:
                     return False
                 self._busy += 1
@@ -251,7 +284,8 @@ class JobManager:
         self._jobs: dict[str, DownloadJob] = {}
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=64)
-        self._slots = DownloadSlots(get_settings().get("max_concurrent_downloads", 3))
+        self._slots = DownloadSlots(get_settings().get("max_concurrent_downloads", 3),
+                                    gate=download_window.is_open)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._subscribers: list[asyncio.Queue] = []
         self._schedule_store = None  # set via set_schedule_store()
@@ -312,6 +346,7 @@ class JobManager:
             "year": job.year,
             "retries": job.retries,
             "queue_seq": job.queue_seq,
+            "priority": job.priority,
             "max_retries": AUTO_RETRIES,
             "retry_at": job.retry_at.isoformat() if job.retry_at else None,
         }
@@ -457,6 +492,9 @@ class JobManager:
         fn, args, kwargs = self._build_call(type_, params, job)
         with self._lock:
             job.status = "queued"
+            # Its time was chosen by a person: it overrides the download window
+            # and goes ahead of the ordinary line (#54).
+            job.priority = True
             if self._schedule_store is not None and job.schedule_id:
                 self._schedule_store.mark_fired(job.schedule_id)
         self._broadcast({"type": "job_status", "job_id": job.job_id, "status": "queued"})
@@ -503,7 +541,15 @@ class JobManager:
     # ── Job lifecycle ──────────────────────────────────────────────────────────
 
     def fire_now(self, job_id: str) -> bool:
+        """Start a job as soon as a slot is free: a scheduled one ahead of its
+        time, or a waiting one ahead of the line and outside the download window."""
         job = self._jobs.get(job_id)
+        if job and job.status == "queued" and not job.priority:
+            with self._lock:
+                job.priority = True
+                self._broadcast({"type": "job_priority", "job": self._job_to_dict(job)})
+            self._slots.wake()
+            return True
         if not job or job.status != "scheduled" or job.schedule_id is None:
             return False
         entry = self._schedule_store.get_by_schedule_id(job.schedule_id) if self._schedule_store else None
@@ -654,7 +700,7 @@ class JobManager:
             old.title, old.type, phases=list(old.phases),
             user_id=old.user_id, media_label=old.media_label, year=old.year,
             season=old.season, episode_number=old.episode_number,
-            external_id=old.external_id,
+            external_id=old.external_id, priority=old.priority,
         )
         fn, args, kwargs = old.call
         return self._submit_job(

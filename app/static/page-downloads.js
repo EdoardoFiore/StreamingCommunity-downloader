@@ -72,6 +72,11 @@ function connectGlobalStream() {
       case 'error':
         handleErrorEvent(msg.job_id, msg.message);
         break;
+      case 'job_priority':
+        // "Avvia ora" on a waiting job: it now goes first, window or not.
+        _jobs.set(msg.job.job_id, msg.job);
+        renderAllJobCards();
+        break;
       case 'job_dismissed':
         _jobs.delete(msg.job_id);
         renderAllJobCards();
@@ -233,9 +238,58 @@ function _jobInfoText(progress, status) {
 
 // Built in one place because the card renders them twice: once when it is
 // drawn and again whenever its status changes under it.
-function _fireBtnHtml(jobId) {
+function _fireBtnHtml(jobId, title = 'Lancia subito') {
   return `<button class="btn btn-sm btn-outline-success ms-1" data-action="jobs:fire"
-                  data-job="${jobId}" title="Lancia subito"><i class="ti ti-player-play"></i></button>`;
+                  data-job="${jobId}" title="${title}"><i class="ti ti-player-play"></i></button>`;
+}
+
+// ── Download window (#54) ──────────────────────────────────────────────────
+//
+// While the window is closed the ordinary line does not move: only scheduled
+// jobs at their time, and jobs someone started by hand, take a slot. The page
+// says so above the list and on each held card, and offers "Avvia ora" on them.
+
+let _dlWindow = null;
+let _dlWindowTimer = null;
+
+function _windowHeld(j) {
+  return !!(_dlWindow?.enabled && !_dlWindow.open && j.status === 'queued' && !j.priority);
+}
+
+// The fire button: a scheduled job ahead of its time, or a held one ahead of the window.
+function _fireHtmlFor(j) {
+  if (j.status === 'scheduled') return _fireBtnHtml(j.job_id);
+  if (_windowHeld(j)) return _fireBtnHtml(j.job_id, 'Avvia ora, fuori dagli orari dei download');
+  return '';
+}
+
+async function refreshDownloadWindow() {
+  const prefs = await loadDownloadPrefs(true);
+  _dlWindow = prefs?.window || null;
+  renderDlWindowNote();
+  renderAllJobCards();
+  // Look again when it opens, and every minute anyway: a setting saved
+  // elsewhere, or a window that just closed, has no event of its own.
+  clearTimeout(_dlWindowTimer);
+  const pageShown = document.getElementById('page-downloads')?.style.display !== 'none';
+  if (!pageShown) return;
+  let delay = 60000;
+  if (_dlWindow?.next_opening) {
+    delay = Math.min(delay, Math.max(1000, new Date(_dlWindow.next_opening) - Date.now() + 2000));
+  }
+  _dlWindowTimer = setTimeout(refreshDownloadWindow, delay);
+}
+
+function renderDlWindowNote() {
+  const el = document.getElementById('dl-window-note');
+  if (!el) return;
+  const w = _dlWindow;
+  if (!w?.enabled || w.open) { el.hidden = true; el.innerHTML = ''; return; }
+  const when = w.next_opening ? `riprendono ${escapeHtml(fmtOpening(w.next_opening))}` : 'non hanno una prossima ora consentita';
+  const link = can('MANAGE_SETTINGS') ? ' <a href="#/settings/download">Orari dei download</a>' : '';
+  el.innerHTML = `<i class="ti ti-moon"></i><span>Fuori dagli orari dei download: quelli in attesa ${when}.
+    <i class="ti ti-player-play"></i> su un download lo avvia subito.${link}</span>`;
+  el.hidden = false;
 }
 function _stopBtnHtml(jobId) {
   return `<button class="btn btn-sm btn-outline-danger ms-1" data-action="jobs:cancel"
@@ -258,12 +312,19 @@ function _queuePosition(j) {
   if (j.queue_seq == null) return null;
   let ahead = 0;
   _jobs.forEach(o => {
-    if (o.status === 'queued' && o.queue_seq != null && o.queue_seq < j.queue_seq) ahead += 1;
+    if (o.status !== 'queued' || o.queue_seq == null || o === j) return;
+    // Started by hand or by its schedule: those go first (#54).
+    if (!!o.priority !== !!j.priority) { if (o.priority) ahead += 1; return; }
+    if (o.queue_seq < j.queue_seq) ahead += 1;
   });
   return ahead + 1;
 }
 
 function _waitingText(j) {
+  if (_windowHeld(j)) {
+    return _dlWindow.next_opening
+      ? `Fuori orario · parte ${fmtOpening(_dlWindow.next_opening)}` : 'Fuori orario';
+  }
   const position = _queuePosition(j);
   if (position == null) return 'In coda';
   return position === 1 ? 'Il prossimo a partire' : `${position}° in coda`;
@@ -299,7 +360,7 @@ function _buildJobCard(j) {
     ? ' title="La playlist non dichiara una dimensione: il totale è stimato sui segmenti già scaricati."'
     : '';
 
-  const fireBtn = j.status === 'scheduled' ? _fireBtnHtml(j.job_id) : '';
+  const fireBtn = _fireHtmlFor(j);
   const stopBtn = isActive ? _stopBtnHtml(j.job_id)
     : (j.status === 'error' ? _failedBtnsHtml(j.job_id) : '');
 
@@ -371,6 +432,7 @@ function _jobOrder(a, b) {
   const ra = _BUCKET_RANK[_jobBucket(a)] ?? 3, rb = _BUCKET_RANK[_jobBucket(b)] ?? 3;
   if (ra !== rb) return ra - rb;
   if (ra === 1) {
+    if (!!a.priority !== !!b.priority) return a.priority ? -1 : 1;
     const sa = a.queue_seq ?? Infinity, sb = b.queue_seq ?? Infinity;
     if (sa !== sb) return sa - sb;
     return new Date(a.created_at) - new Date(b.created_at);
@@ -608,7 +670,7 @@ function refreshCardAppearance(jobId) {
 
   // Update fire/stop buttons
   const fire = document.getElementById(`job-fire-${jobId}`);
-  if (fire) fire.innerHTML = j.status === 'scheduled' ? _fireBtnHtml(jobId) : '';
+  if (fire) fire.innerHTML = _fireHtmlFor(j);
   const stop = document.getElementById(`job-stop-${jobId}`);
   if (stop) {
     stop.innerHTML = isActive && j.status !== 'scheduled' ? _stopBtnHtml(jobId)
@@ -764,6 +826,7 @@ async function cancelJob(jobId) {
 async function refreshJobs() {
   const btn = document.getElementById('dl-refresh-btn');
   if (btn) btn.disabled = true;
+  refreshDownloadWindow();
   try {
     const jobs = await api.get('/api/jobs');
     _jobs.clear();
