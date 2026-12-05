@@ -278,28 +278,6 @@ It listens on `http://localhost:8001` so it can run alongside the release panel.
 config directory: **database migrations only run forwards**, so pointing a dev image at the
 production config volume upgrades the real database with no way back.
 
-#### Upgrading from v1
-
-v1 is the panel before the Jellyfin login existed. **Pulling the new image changes nothing by
-default**: a panel that was running without a login keeps running without one. You will see the
-redesigned interface, and you have to set the source domain once (see above).
-
-To turn the login on, copy the `/app/config` volume and the `DB_FILE` / `DATA_FILE` /
-`SCHEDULE_FILE` variables from `docker-compose.template.yml`, then connect Jellyfin from
-**Impostazioni → Accesso e utenti**. That volume is not optional: users, sessions and requests live
-in `panel.db`, which without it sits inside the container and is lost on every pull — including the
-answer to the setup question, which would then be asked again on every restart.
-
-To stay on v1, pin the tag instead of following `latest`:
-
-```yaml
-image: ghcr.io/edoardofiore/streamingcommunity-downloader:1.0.0
-```
-
-If you were running the `-jellyfin` image from the development branch, change the `image:` line to
-the main one above — that package is frozen and no longer built. Nothing else changes: the variables
-and the `/app/config` volume are the same, so `panel.db` and your users carry over as they are.
-
 ### Git
 
 **Prerequisites:** Python ≥ 3.11, FFmpeg (`ffprobe` too, recommended).
