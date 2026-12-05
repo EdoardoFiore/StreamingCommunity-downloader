@@ -114,12 +114,12 @@
     .results-list .poster-overlay,
     .results-list .poster-play { display: none; }
     /* Out of the thumb, which is too small to hold it, to the row's end. */
-    .results-list .status-ribbon { top: 50%; right: 12px; transform: translateY(-50%); }
-    .results-list .card-meta { padding: 8px 14px; min-width: 0; padding-right: 130px; }
+    .results-list .status-ribbon { top: 50%; right: 56px; transform: translateY(-50%); }
+    .results-list .card-meta { padding: 8px 14px; min-width: 0; padding-right: 174px; }
     .results-list .card-meta .card-title-text { white-space: normal; font-size: 14px; }
     .results-list .skeleton-card { aspect-ratio: auto; height: 78px; }
     @media (max-width: 575px) {
-      .results-list .card-meta { padding-right: 108px; }
+      .results-list .card-meta { padding-right: 152px; }
       .results-list .card-meta .card-title-text { font-size: 13px; }
     }
 
@@ -1453,3 +1453,33 @@
     }
     .dl-window-note[hidden] { display: none; }
     .dl-window-note a { color: inherit; text-decoration: underline; }
+
+    /* Download straight from a result card: the film, the series, every
+       episode of an anime. On the poster's corner, shown on hover - always on
+       touch, where there is no hover, and in the list view. */
+    .card-dl {
+      position: absolute; right: 8px; bottom: 8px; z-index: 3;
+      width: 34px; height: 34px;
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid var(--accent-ring);
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--text);
+      font-size: 17px;
+      box-shadow: 0 4px 14px var(--accent-glow);
+      opacity: 0;
+      transition: opacity .18s, background .18s, transform .18s;
+      cursor: pointer;
+    }
+    .result-card:hover .card-dl, .card-dl:focus-visible { opacity: 1; }
+    .card-dl:hover { background: var(--accent-hover); transform: scale(1.08); }
+    .card-dl.is-busy { opacity: 1; pointer-events: none; }
+    .card-dl.is-busy i { animation: card-dl-pulse .9s ease-in-out infinite; }
+    @keyframes card-dl-pulse { 50% { opacity: .35; } }
+    @media (hover: none) { .card-dl { opacity: 1; } }
+    .results-list .card-dl {
+      top: 50%; bottom: auto; right: 12px;
+      transform: translateY(-50%);
+      opacity: 1;
+    }
+    .results-list .card-dl:hover { transform: translateY(-50%) scale(1.08); }

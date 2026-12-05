@@ -107,7 +107,8 @@
 
 ## Features
 
-- Search and download films, TV series, and anime
+- Search and download films, TV series, and anime — a film, a whole series or every episode of an
+  anime straight from its search card
 - **Recovers the source domain on its own** when it rotates: finds the new one, verifies it,
   and proposes it for one click
 - **Plot, genres, rating, artwork and trailers** on the title page — no API key required

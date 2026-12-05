@@ -223,6 +223,12 @@ function renderResultCards(items, container, baseIndex,
     const ribbonHtml = isMovie
       ? ''
       : `<div class="status-ribbon" data-ribbon-for="${escapeHtml(String(item.id))}"></div>`;
+    // Straight from the card: the film, the whole series, every episode of an
+    // anime. Only with DOWNLOAD - a requester's batch goes through the title page.
+    const dlLabel = _cardDownloadLabel(item);
+    const dlHtml = can('DOWNLOAD') ? `
+          <button type="button" class="card-dl" data-action="search:download" data-idx="${idx}"
+                  title="${dlLabel}" aria-label="${dlLabel}"><i class="ti ti-download"></i></button>` : '';
     card.innerHTML = `
       <div class="result-card" data-action="search:open" data-idx="${idx}">
         <div class="poster-wrap">
@@ -231,6 +237,7 @@ function renderResultCards(items, container, baseIndex,
           <div class="poster-overlay"></div>
           ${ribbonHtml}
           <div class="poster-play"><i class="ti ti-player-play-filled" style="font-size:16px"></i></div>
+          ${dlHtml}
         </div>
         <div class="card-meta">
           <div class="card-title-text" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
@@ -243,6 +250,82 @@ function renderResultCards(items, container, baseIndex,
       </div>`;
     container.appendChild(card);
   });
+}
+
+// ── Download from the card ───────────────────────────────────────────────────
+//
+// The same calls as the title page's main button, with the tracks it would
+// have preselected: the defaults from Settings › Download (#55), matched
+// against what the title actually offers. A series or an anime asks first,
+// and skips what is already in the library, as the title page does by default.
+
+function _cardDownloadLabel(item) {
+  if (item.type === 'movie') return 'Scarica il film';
+  if (item.type === 'anime') return isAnimeFilm(item.media_type) ? 'Scarica il film' : 'Scarica tutti gli episodi';
+  return 'Scarica tutta la serie';
+}
+
+// The tracks the title page would start with, for a StreamingCommunity title.
+async function _cardTracks(item) {
+  let audio = _defaultAudio(), subs = _defaultSubs();
+  try {
+    const info = await api.get(`/api/search/languages/${item.id}`,
+      { type: item.type, slug: item.slug || '', version: currentVersion || '' });
+    const offered = dedupeLangs(info.audio);
+    const picked = [...preferredAudioSelection(offered)];
+    audio = picked.length ? picked : ['ita'];
+    subs = [...preferredSubSelection(dedupeLangs(info.subtitles))];
+  } catch (e) {
+    // The defaults as they are: the download itself says if the source is down.
+  }
+  return { audio, subs };
+}
+
+async function searchCardDownload(idx, btn) {
+  const item = _searchResults[idx];
+  if (!item || btn.classList.contains('is-busy')) return;
+  btn.classList.add('is-busy');
+  try {
+    await loadDownloadPrefs();
+    const year = itemYear(item) || null;
+
+    if (item.type === 'anime') {
+      // One version per file: the first default language the anime has.
+      const langs = item.languages || [];
+      const lang = _defaultAudio().find(c => langs.includes(c)) || langs[0] || 'ita';
+      const film = isAnimeFilm(item.media_type);
+      if (!film && !await scConfirm(
+          `Aggiungere alla coda tutti gli episodi di «${item.name}» in ${langName(lang)}? `
+          + 'Quelli già in libreria vengono saltati.')) return;
+      await _startBatch('/api/download/anime-all', {
+        anime_id: String(item.id), anime_name: item.name,
+        anime_type: item.media_type || 'tv', year,
+        audio_languages: [lang], subtitle_languages: [],
+        only_missing: true,
+      });
+      return;
+    }
+
+    await ensureDomain();
+    if (item.type === 'movie') {
+      const { audio, subs } = await _cardTracks(item);
+      await startFilmDownload(item.id, item.name, year, null, audio, subs, item.poster);
+      return;
+    }
+
+    const what = item.seasons_count > 1 ? `tutte le ${item.seasons_count} stagioni di` : 'tutta la serie';
+    if (!await scConfirm(
+        `Aggiungere alla coda ${what} «${item.name}»? `
+        + 'Gli episodi già in libreria vengono saltati.')) return;
+    const { audio, subs } = await _cardTracks(item);
+    await _startBatch('/api/download/series', {
+      tv_id: item.id, slug: item.slug || '', tv_name: item.name, year,
+      audio_languages: audio, subtitle_languages: subs,
+      only_missing: true,
+    });
+  } finally {
+    btn.classList.remove('is-busy');
+  }
 }
 
 async function doSearch(options) {
@@ -606,6 +689,7 @@ registerActions({
   'search:dub':    d => setDubOnly(d.on === '1'),
   'search:view':   d => setResultsView(d.view),
   'search:open':   d => openTitle(Number(d.idx)),
+  'search:download': (d, el) => searchCardDownload(Number(d.idx), el),
 });
 
 
