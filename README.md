@@ -10,6 +10,48 @@
 
 ---
 
+## Contents
+
+1. [Features](#features)
+2. [Screenshots](#screenshots)
+3. [Installation and updates](#installation-and-updates) — [Docker](#docker-recommended) · [Git](#git) · [Zip](#zip)
+4. [Using the panel](#using-the-panel) — [users and requests](#users-permissions-and-requests) · [downloads](#downloads) · [followed series](#following-a-series) · [notifications](#notifications) · [after a download](#after-a-download)
+5. [Library layout](#library-layout) — [files and folders](#files-and-folders) · [naming](#naming)
+6. [Configuration](#configuration) — [environment](#environment-variables) · [FFmpeg](#ffmpeg-and-ffprobe) · [Jellyfin tab](#embedding-as-a-jellyfin-custom-tab) · [the source](#the-source)
+7. [MCP server for AI agents](#mcp-server-for-ai-agents)
+8. [License](#license) · [Disclaimer](#disclaimer)
+
+---
+
+## Features
+
+**Finding and downloading**
+- Films, TV series and anime, from StreamingCommunity and AnimeUnity
+- Download a film, a whole series or every episode of an anime straight from its search card
+- Plot, genres, rating, artwork and trailer on every title — no API key
+- Best quality picked automatically (1080p → 720p → 480p → 360p), audio and subtitle tracks of your choice
+- Default audio and subtitle languages, preselected on every title
+- Scheduled downloads, and **download hours**: a weekly grid of when downloads may start
+- Live progress per phase (video → audio → merge)
+- A film already in the library is not fetched again; one missing a track is, keeping the tracks it had
+
+**People**
+- Optional login with Jellyfin credentials — no second account, no local password store
+- Independent permissions: download, request, approve, manage users, manage settings
+- Request queue with approval, keeping the tracks the requester chose
+- **Follow a series or anime** and get new episodes as they are published
+
+**Library and integrations**
+- Jellyfin-ready folders, configurable names, MKV or MP4
+- Integrated file manager with streaming and free space on the media volume
+- Jellyfin library refresh and webhooks when a download lands
+- Notifications to Discord, Telegram, ntfy and anything else [Apprise](https://github.com/caronc/apprise/wiki) speaks
+- Finds the source's new domain when it rotates, and proposes it
+- MCP server for AI agents (Claude Code, Cursor, …)
+- Docker, git or zip install, each with a one-command update
+
+---
+
 ## Screenshots
 
 <p align="center">
@@ -105,59 +147,23 @@
 
 ---
 
-## Features
-
-- Search and download films, TV series, and anime — a film, a whole series or every episode of an
-  anime straight from its search card
-- **Recovers the source domain on its own** when it rotates: finds the new one, verifies it,
-  and proposes it for one click
-- **Plot, genres, rating, artwork and trailers** on the title page — no API key required
-- Automatic quality selection (1080p → 720p → 480p → 360p)
-- Parallel HLS segment download with AES-CBC decryption
-- Multi-audio track merge via FFmpeg
-- Subtitle download (`.vtt`) for non-Italian audio tracks
-- Real-time download progress with per-phase steps (video → audio → merge)
-- Integrated file manager with drag-and-drop, video streaming and free space on the media volume
-- Jellyfin library path configuration, and an optional **library refresh when a download lands**
-- **Post-download webhooks** with a body template
-- **Configurable file and folder names**
-- Scheduled downloads, and **download hours**: a weekly grid of when downloads may start, so
-  they run at night without scheduling each one
-- **Default audio and subtitle languages**, preselected on every title
-- **Already in the library?** A film already there with the tracks you picked is not fetched again;
-  one missing a track is, keeping the tracks it had
-- **Follow a series or anime** and get new episodes as the source publishes them
-- **Notifications to Discord, Telegram, ntfy and anything else Apprise speaks**, with per-channel
-  event selection
-- One notification per download — and a single summary for a whole season or series
-- Optional login with Jellyfin credentials — no second account, no local password store
-- Independent permissions: download directly, request, approve, manage users, manage settings
-- Request queue with approval, preserving the audio and subtitle tracks the requester chose
-- Request status on the search result cards, and an in-app notification bell
-- MCP server for AI agents (Claude Code, Cursor, …): search, download, follow series and work the request queue
-- Docker, git or zip install, each with a one-command update
-
----
-
 ## Installation and updates
-
-Three ways to run the panel. Pick one; each updates differently.
 
 | | Install | Update |
 |---|---|---|
-| **[Docker](#docker-recommended)** (recommended) | the compose file | `docker compose pull` + `up -d`, or **Aggiorna ora** with the `updater` service |
+| **[Docker](#docker-recommended)** (recommended) | the compose file | `docker compose pull` + `up -d`, or **Aggiorna ora** in the panel |
 | **[Git](#git)** | `git clone` | `python update.py` |
 | **[Zip](#zip)** | the release zip | `python update.py` |
 
-Whichever you choose, set the source domain in **Impostazioni** on first use: it is not shipped,
-because it rotates. The panel is then at `http://localhost:8000`.
+The panel is then at `http://localhost:8000`. Set the source domain in **Impostazioni** on first
+use: it is not shipped, because it rotates. Every method installs published releases only, never
+unreleased commits.
 
-Only a published release is ever installed by any of the three: the image is built from `v*` tags,
-and `update.py` reads the latest release, never the tip of `main`.
+When a new release is out, a badge appears beside the version number in the sidebar with its notes
+and the commands for your install. **Impostazioni → Aggiornamenti** checks on demand or turns the
+check off; it is a plain call to GitHub's public API, with no token.
 
 ### Docker (recommended)
-
-**Install**
 
 ```bash
 curl -O https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downloader/main/docker-compose.template.yml
@@ -165,50 +171,24 @@ curl -O https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downlo
 docker compose -f docker-compose.template.yml up -d
 ```
 
-The image is published to GitHub Container Registry by every release tag, as `latest` and as the
-version number:
+Image: `ghcr.io/edoardofiore/streamingcommunity-downloader`, tagged `latest` and with each version
+(`2.10.0`), published by release tags only.
 
-```
-ghcr.io/edoardofiore/streamingcommunity-downloader:latest
-ghcr.io/edoardofiore/streamingcommunity-downloader:2.10.0
-```
+**Update**, from the folder holding the compose file: `docker compose pull`, then
+`docker compose up -d`.
 
-**Update**, from the folder holding the compose file:
+**Run as your own user.** The container runs as root by default, so downloaded files belong to
+root. Uncomment `user: "1000:1000"` in the compose file with your `id -u` and `id -g`, and make sure
+that user can write the library and the config folder (`sudo chown -R 1000:1000 …` once, if root
+wrote there before). If it cannot write its config or temp folder the panel does not start, and the
+log names the uid and the paths.
 
-```bash
-docker compose pull
-docker compose up -d
-```
+<details>
+<summary><b>Update from the panel</b> — the optional <code>updater</code> service</summary>
 
-Or press **Aggiorna ora** in the panel, if you add the `updater` service described below.
-
-#### Running as your own user
-
-By default the container runs as root, so the files it downloads belong to root. To have them
-belong to you instead, uncomment `user:` in the compose file with your uid and gid (`id -u`,
-`id -g`):
-
-```yaml
-    user: "1000:1000"
-```
-
-That user has to be able to write the library and the config folder on the host. If the panel ran
-as root before, hand them over once:
-
-```bash
-sudo chown -R 1000:1000 /srv/scpanel/config   # and the library, if root wrote files there
-```
-
-If it still cannot write its config or its temp folder, the panel does not start, and the log names
-the uid and every path it is missing. A library it cannot write is only a warning — it may be a
-network mount that comes up later — but downloads into it will fail.
-
-#### Updating from the panel (optional)
-
-By default the dialog shows the commands to run, `docker compose pull` and `docker compose up -d`.
-For an **Aggiorna ora** button instead, add the `updater` service to your compose file: an existing
-deployment has to edit it, because a running container cannot give itself a new service. The three
-commented blocks are in [`docker-compose.template.yml`](docker-compose.template.yml):
+For an **Aggiorna ora** button, add the three commented blocks of
+[`docker-compose.template.yml`](docker-compose.template.yml) and run `docker compose up -d` once
+**from the folder holding the file**:
 
 ```yaml
 services:
@@ -227,38 +207,26 @@ volumes:
   updater_socket:
 ```
 
-Run `docker compose up -d` once, **from the folder holding the file**.
-
 > **This service mounts the Docker socket, which is root on the host.** It has no network and does
-> one thing: pull the image your file names for `web`, and recreate that service. The panel never
-> touches the socket; it talks to the service over a Unix socket in the shared volume, with no port
-> and no parameters. On a panel running without login, every visitor can press the button, though
-> only when a new release is out and no download is running.
+> one thing: pull the image your file names for `web` and recreate that service. The panel never
+> touches the socket. On a panel running without login every visitor can press the button, though
+> only when a release is out and no download is running.
 
-What to expect:
+- It refuses while a download is running, queued or paused. Scheduled downloads survive.
+- The database is copied to `panel.db.pre-update` first: migrations only go forward.
+- No automatic rollback: if the new version does not start, `docker compose logs web` says why.
+- A pinned tag (`:2.6.0`) stays pinned, and for a few minutes after a release its image may not be
+  built yet.
+- It updates the panel, not itself.
+- Stacks with no folder on the host (Portainer, for one) cannot use it.
 
-- **Downloads first.** The update is refused while a download is running, queued or paused, because
-  restarting would lose them. Scheduled downloads survive.
-- **A copy of the database** is saved beside it as `panel.db.pre-update`, overwritten each time.
-  Migrations only go forward: going back to an older image needs this file.
-- **No automatic rollback.** If the new version does not start, the dialog says so after a while and
-  `docker compose logs web` has the reason.
-- **A pinned tag stays pinned.** With `:2.6.0` in the file the pull changes nothing and the dialog
-  says so. The same happens for a few minutes after a release, while its image is being built.
-- **It updates the panel, not itself.** Update the `updater` service with the usual commands.
-- **One extra restart is possible.** When the host's Compose is a different version from the
-  service's, the first manual `docker compose up -d` after an update can recreate `web` once, on the
-  same image. Run it when no download is active.
-- **Not for every setup.** Stacks with no folder on the host (Portainer, for one) cannot use this
-  service, and neither can a file relying on variables exported in your shell instead of `.env`.
+</details>
 
-#### Trying a branch before it is released
+<details>
+<summary><b>Trying a branch before it is released</b></summary>
 
-The release image, `latest` included, is published only by a `v*` tag, so following it means getting
-releases and nothing else. A push to `main` runs the tests and publishes nothing.
-
-Every push to a branch other than `main` publishes to a **separate** package, so a work-in-progress
-build can never be pulled by a deployment pointing at the release image:
+Pushes to branches other than `main` publish to a separate package, so a release deployment can
+never pull one:
 
 ```
 ghcr.io/edoardofiore/streamingcommunity-downloader-dev:dev          # the latest branch build
@@ -266,23 +234,15 @@ ghcr.io/edoardofiore/streamingcommunity-downloader-dev:my-branch    # that branc
 ghcr.io/edoardofiore/streamingcommunity-downloader-dev:sha-abc1234  # one exact commit
 ```
 
-Tests have to pass first: a red `pytest -q` publishes nothing.
+[`docker-compose.dev.template.yml`](docker-compose.dev.template.yml) runs one on port 8001. Give it
+a **new** config directory: migrations only run forwards, and a dev image would upgrade the real
+database with no way back.
 
-```bash
-curl -O https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downloader/main/docker-compose.dev.template.yml
-# Point panel_config_dev at a NEW directory, then:
-docker compose -f docker-compose.dev.template.yml up -d
-```
-
-It listens on `http://localhost:8001` so it can run alongside the release panel. Give it its own
-config directory: **database migrations only run forwards**, so pointing a dev image at the
-production config volume upgrades the real database with no way back.
+</details>
 
 ### Git
 
-**Prerequisites:** Python ≥ 3.11, FFmpeg (`ffprobe` too, recommended).
-
-**Install**
+Needs Python ≥ 3.11 and FFmpeg (`ffprobe` too, recommended).
 
 ```bash
 git clone https://github.com/EdoardoFiore/StreamingCommunity-downloader.git
@@ -292,102 +252,55 @@ python -m venv .venv
 .venv/bin/python main.py                       # Windows: .venv\Scripts\python main.py
 ```
 
-A clone sits on `main`, which can hold changes no release has announced yet. To run exactly a
-release, check out its tag: `git checkout v2.10.0`.
+`main` can hold changes no release has announced yet; `git checkout v2.10.0` runs exactly a release.
 
-**Update:** stop the panel, run the updater with the same Python, start the panel again.
+**Update:** stop the panel, run `.venv/bin/python update.py`, start it again. It checks out the
+latest release's tag, and refuses if you have changed tracked files. By hand: `git fetch --tags`,
+`git checkout vX.Y.Z`, `pip install -r requirements.txt`.
 
-```bash
-.venv/bin/python update.py            # asks before changing anything
-.venv/bin/python update.py --check    # only says whether a newer release exists
-```
-
-On a clone it fetches the tags and checks out the latest release's (`git checkout vX.Y.Z`, a
-detached HEAD). It refuses if you have changed tracked files, rather than carry the change along or
-stop halfway. Done by hand, it is:
-
-```bash
-git fetch --tags
-git checkout vX.Y.Z
-.venv/bin/pip install -r requirements.txt
-```
-
-**Tests**
-
-```bash
-.venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest -q
-```
+**Tests:** `.venv/bin/pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest -q`.
 
 ### Zip
 
-For a machine without git.
+For a machine without git. Needs Python ≥ 3.11 and FFmpeg (`ffprobe` too, recommended).
 
-**Prerequisites:** Python ≥ 3.11, FFmpeg (`ffprobe` too, recommended).
+Download **Source code (zip)** from the
+[latest release](https://github.com/EdoardoFiore/StreamingCommunity-downloader/releases/latest),
+extract it, and from that folder run the same `venv`, `pip install` and `main.py` lines as for git.
 
-**Install:** from the [Releases page](https://github.com/EdoardoFiore/StreamingCommunity-downloader/releases/latest)
-download **Source code (zip)**, extract it, and from the extracted folder:
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
-.venv/bin/python main.py                       # Windows: .venv\Scripts\python main.py
-```
-
-**Update:** stop the panel, run the updater with the same Python, start the panel again.
-
-```bash
-.venv/bin/python update.py            # asks before changing anything
-.venv/bin/python update.py --check    # only says whether a newer release exists
-```
-
-It downloads the latest release and replaces the panel's files with it. **Files that release
-deleted are deleted too**, so nothing from an older version is left behind to be imported by
-mistake; it keeps a list of what it installed in `.update-manifest.json` so that only files that
-came from a release are ever removed. Anything you added to the folder stays.
+**Update:** stop the panel, run `.venv/bin/python update.py`, start it again. It replaces the
+panel's files with the latest release's and **deletes the files that release dropped**, so nothing
+from an older version is left behind; only files that came from a release are ever removed
+(`.update-manifest.json` lists them).
 
 An install older than 2.10.0 has no `update.py` yet: download
 [`update.py`](https://raw.githubusercontent.com/EdoardoFiore/StreamingCommunity-downloader/main/update.py)
-into the panel's folder and run it once. It reads which version you have and works out from that
-release which files are stale.
+into the panel's folder and run it once.
 
-### What `update.py` never touches
+**On git and zip alike**, `update.py`:
+- never touches `data.json`, `panel.db`, `schedule.json`, `tmp/`, `videos/` or the virtualenv;
+- copies the database to `panel.db.pre-update` first;
+- reinstalls `requirements.txt` with the Python that ran it;
+- with `--check`, only says whether a newer release exists.
 
-On both git and zip installs:
-
-- `data.json`, `panel.db`, `schedule.json`, `tmp/`, `videos/` and the virtualenv are never written
-  or removed.
-- The database is copied to `panel.db.pre-update` first, overwritten each time. A new release may
-  migrate it, and migrations only go forward: going back to an older version needs this file.
-- After the files, it reinstalls `requirements.txt` with the Python that ran it.
-
-It warns if something answers on the panel's port, since updating under a running panel loses its
-downloads, and on Windows some files are locked. Inside a container it refuses and points to the
-Docker commands. There is no button for it in the panel: on a panel running without login every
-visitor could press it, and it would run `pip` on your server.
-
-### New version notices
-
-The panel asks GitHub for newer releases shortly after it starts and every 6 hours after that. When
-there is one, a badge appears beside the version number in the sidebar, for users who can manage
-settings, and opens the release notes of every version you are behind, with the commands for your
-kind of install. The check installs nothing.
-
-**Impostazioni → Aggiornamenti** shows the last check, checks on demand and turns the periodic check
-off. It is the one call the panel makes that downloading does not need. It sends GitHub your address
-and the panel's version, as any request to it would, and needs no token.
+There is no panel button for it: on a panel running without login, every visitor could press it.
 
 ---
 
-## Users, roles and requests
+## Using the panel
 
-On first run the panel asks once, on its setup screen, whether to use Jellyfin. Choosing **Collega a
-Jellyfin** configures the panel and creates its administrator from that sign-in; only a Jellyfin
-administrator can do it. After that, Jellyfin accounts **do not** get access automatically —
-an administrator imports them from **Utenti** and assigns permissions. Opening the panel to every
-Jellyfin account is a switch on that page, off by default.
+### Users, permissions and requests
 
-Permissions are independent flags, not a ladder:
+On first run the setup screen asks once whether to use Jellyfin.
+
+- **Collega a Jellyfin**: a Jellyfin administrator signs in and becomes the panel's administrator.
+  Other Jellyfin accounts get no access until they are imported from **Utenti** and given
+  permissions (or until "everyone" is switched on there, off by default).
+- **Continua senza Jellyfin**: no login at all, and every visitor can download, change settings and
+  use the file manager. Jellyfin can be connected later from **Impostazioni → Accesso e utenti**,
+  without a restart; going back is not offered.
+
+Permissions are independent flags — there is no "admin" that implies the rest:
 
 | Permission | Grants |
 |---|---|
@@ -399,251 +312,159 @@ Permissions are independent flags, not a ladder:
 | `MANAGE_FILES` | move, rename and delete in the file manager |
 | `VIEW_LIBRARY` | browse and stream the library |
 
-There is deliberately no "admin" flag that implies the rest, so you can have an administrator who
-manages settings and users but never sees the request queue.
+Without `DOWNLOAD` the download button says **Richiedi** and creates a request. Approving it
+re-resolves the title first: a dead link or a missing audio track parks the request for a person,
+never downloads the wrong thing. Two people asking for different tracks of one title get one file
+carrying both. A request whose tracks are already in the file is satisfied without downloading.
 
-A user without `DOWNLOAD` sees the same form and the same audio and subtitle checkboxes; the button
-says **Richiedi** and creates a request. On approval the source is re-resolved against the current
-domain — a dead link or a missing audio track parks the request for a human instead of downloading
-the wrong thing.
+### Downloads
 
-Two people asking for the same content with the same tracks share one download and are both
-notified. Asking for **different** tracks makes two distinct requests, because merging them would
-give one of them the wrong file — but they resolve to the same path in the library, so the download
-fetches the union of what everyone asked for. Two people wanting one film in Italian and English get
-one file carrying both, and the player picks. A request whose tracks are already in the file is
-satisfied without downloading anything: the check reads the file's audio and subtitle streams, not
-its name.
+- **Tracks**: every title opens with the default languages from **Impostazioni → Download**
+  preselected. The first audio language is the file's main track, and an anime's version. A forced
+  subtitle default falls back to the full track of the same language.
+- **Download hours**: a weekly grid in the same tab, painted by dragging. Outside it, waiting
+  downloads hold; one already running finishes, so a series stops between two episodes. A scheduled
+  download starts at its time anyway, ahead of the line, and ▶ on the downloads page starts a
+  waiting one now. Off unless you turn it on.
+- **Already in the library**: a film already there with every track you picked asks before being
+  downloaded again; one missing a track is downloaded keeping the tracks it had. Season and series
+  batches skip episodes already on disk.
+- **One process**: download state lives in memory, so run a single instance — no `--workers`, no
+  scaling the service.
 
-### Running without Jellyfin
+### Following a series
 
-Press **Continua senza Jellyfin** on the setup screen and the panel runs with no login at all: every
-visitor gets direct download, settings and the file manager. You can connect Jellyfin later from
-**Impostazioni → Accesso e utenti**, without a restart.
+Any series or anime can be **followed** from its page. The panel checks the source periodically
+(interval in **Impostazioni → Download**) and picks up new episodes; everything already published
+counts as seen, so the back catalogue is not queued.
 
-There is no environment variable for this. It used to be `AUTH_ENABLED`, which is gone: set to `0`
-it did not just default to open mode, it hid the setup screen altogether, so the choice the panel
-offers could not be made. An existing deployment that was running without it keeps open mode across
-the upgrade — the panel writes that answer into `panel.db` the first time it starts.
+A followed series never downloads by itself: a new episode becomes an ordinary request. If its
+follower can download, it goes straight through; if they can only request, an approver accepts it —
+or approves the series once, and its next episodes go through on their own. **Serie seguite** lists
+what is followed, by whom, and offers **Controlla ora**.
 
-Going back — from a connected Jellyfin to no login — is deliberately not offered in the UI: the
-imported users and their permissions would be left in an ambiguous state.
+### Notifications
 
----
+- **In the panel**: the bell holds request and download events for the signed-in user (for the
+  panel itself, without Jellyfin).
+- **Outside**: add any number of [Apprise](https://github.com/caronc/apprise/wiki) URLs in
+  **Impostazioni → Notifiche** — Discord, Telegram, ntfy, Gotify, Slack, email… Each channel picks
+  its events (none selected means all). Channels are global, not per user.
 
-## Following a series
+A season, series or anime sends **one summary** at the end, listing failed episodes and why.
 
-Any series or anime can be **followed** from its page. From then on the panel checks the source
-periodically and picks up new episodes as they are published. Following means *from here on*:
-everything already released is recorded as seen, so you do not get eight seasons queued the next
-morning.
+### After a download
 
-What happens to a new episode depends on the permissions of whoever follows it:
+**Impostazioni → Hook** can tell something else that a file has landed:
 
-- someone who **can download** finds it in the library on its own;
-- someone who **can only request** produces an ordinary request for an approver to accept.
+- **Jellyfin**: one switch, so the library updates at once instead of on Jellyfin's schedule.
+- **Webhook**: URL, method and optional body with `{title}`, `{path}`, `{status}`, `{type}`,
+  `{season}`, `{episode}`, `{year}`, `{error}`; with no body, a JSON object carrying all of them.
 
-In the second case the approver is told **when the series is followed**, not weeks later when an
-episode finally appears, and can **approve the series once**: from then on its new episodes go
-straight through, and only that series is affected. The choice is on the *Serie seguite* page, or on
-the "Auto i prossimi" checkbox of the request itself.
-
-A watch never downloads anything by itself — it creates a normal request and lets the queue, the
-library check and the notifications do their work, so nothing is duplicated and nothing is silently
-substituted. **Controlla ora** forces a check immediately instead of waiting for the next cycle; the
-interval is in **Impostazioni → Download**.
-
-The *Serie seguite* page lists what you follow, when it was last checked, and whether it downloads
-automatically or goes through the queue. An approver also sees everyone else's, with who follows
-each one.
+There is no "run a command" hook on purpose: on a panel without login it would hand every visitor a
+shell.
 
 ---
 
-## Notifications
+## Library layout
 
-The panel notifies in two directions.
+### Files and folders
 
-**In-app**, the bell holds request and download events for the signed-in user, and they can be
-marked read or deleted, one at a time or all at once. On a panel running without Jellyfin the bell
-belongs to the panel itself, so an open installation still sees its own downloads.
+```
+videos/
+├── Movie (2020)/
+│   ├── Movie (2020).mkv
+│   └── Movie (2020).en.vtt
+└── Series (2019)/
+    └── Season 01/
+        ├── Series S01E01.mkv
+        └── Series S01E02.mkv
+```
 
-**Outward**, any number of channels can be configured in **Impostazioni → Notifiche** by pasting an
-[Apprise](https://github.com/caronc/apprise/wiki) URL — Discord, Telegram, ntfy, Gotify, Slack,
-email, and everything else Apprise supports. No key in the compose file, no restart. Each channel
-chooses **which events it wants**; selecting none means all of them. Messages carry a title and are
-coloured by outcome where the service supports it, and errors have their query strings stripped
-before they leave the panel, since external channels are somebody else's servers.
+**Impostazioni → Download → Formato di uscita** picks the container — `.mkv` (default) or `.mp4`
+for devices that cannot play Matroska — and whether subtitles are inside the file or beside it as
+`{name}.{lang}.vtt`. Nothing is re-encoded, so neither choice costs download time; subtitles inside
+an MP4 lose colours and positioning. Files already downloaded are left as they are and still count
+as present.
 
-Channels are **global, not per user**: whoever configures one decides what reaches everybody reading
-it.
+### Naming
 
-Download notifications are grouped by the action that caused them — one for a film or a single
-episode, and a **single summary** for a whole season, series or anime, listing any episodes that
-failed and why.
+**Impostazioni → Nomi** sets file and folder names per type. The defaults follow
+[Jellyfin's recommended layout](https://jellyfin.org/docs/general/server/media/movies/), which it
+recognises with no configuration; a blank field means the default.
+
+Placeholders: `{title}`, `{year}`, `{season}`, `{season2}`, `{episode}`, `{episode2}` (`2` =
+zero-padded). Text in square brackets appears only when its placeholders have a value, so
+`[ ({year})]` vanishes for a title with no year. Changing a rule renames nothing already there, and
+existing files keep being recognised.
 
 ---
 
 ## Configuration
+
+### Environment variables
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | bind address |
 | `VIDEOS_DIR` | `videos` | download destination |
 | `DB_FILE` | `panel.db` | users, sessions, requests — **put this on a persistent volume** |
-| `DATA_FILE` | `data.json` | source domain, libraries, performance settings |
+| `DATA_FILE` | `data.json` | source domain, libraries, settings |
 | `SCHEDULE_FILE` | `schedule.json` | scheduled downloads |
-| `TMP_DIR` | `tmp` | HLS segments while a job runs, cleaned up afterwards; writable by any uid in the image |
-| `FFMPEG_PATH` | — | full path to `ffmpeg`, when it is not on `PATH` |
-| `FFPROBE_PATH` | — | full path to `ffprobe`; see the note below |
+| `TMP_DIR` | `tmp` | segments while a job runs |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | — | full paths, when not on `PATH` |
 | `DOMAIN_SOURCE_URL` | a public page | where replacement domains are read from |
-| `DOMAIN_NAME_PATTERN` | `streaming(community\|unity)…` | which names may be adopted automatically |
-| `COOKIE_SECURE` | `0` | set to `1` when serving over HTTPS |
+| `DOMAIN_NAME_PATTERN` | `streaming(community\|unity)…` | which names may be proposed |
+| `COOKIE_SECURE` | `0` | `1` when serving over HTTPS |
 | `COOKIE_SAMESITE` | `lax` | `none` (with `COOKIE_SECURE=1`) only to embed the panel cross-site |
-| `TRUST_PROXY_HEADERS` | `0` | set to `1` only behind a reverse proxy you control |
+| `TRUST_PROXY_HEADERS` | `0` | `1` only behind a reverse proxy you control |
 
-The source domain and the Jellyfin library paths are configurable from **Impostazioni** in the UI.
+Everything else — source domain, libraries, performance, download hours — is in **Impostazioni**.
+`panel.db` holds the Jellyfin API key: keep it off web-served and world-readable storage.
 
-**FFmpeg and ffprobe.** `ffmpeg` is required; the Docker image installs it. Without one on `PATH`
-the panel falls back to the static binary bundled with `imageio-ffmpeg`, which is what makes it work
-on Windows. `ffprobe` is optional but recommended: it is what lets the panel read which audio and
-subtitle tracks a file in the library already carries, so a request for a track that is missing is
-not mistaken for one that is already satisfied. Debian's `ffmpeg` package ships both, so the image
-has it; where it is absent the panel treats an existing file as satisfying the request and says so
-in the log.
+### FFmpeg and ffprobe
 
-`panel.db` holds the Jellyfin service API key: keep it out of any web-served directory and off
-world-readable storage.
-
-**Run one process.** Download state is held in memory by a single process, so do not add
-`--workers` or scale the service — a second replica would neither see nor report on the first's
-downloads.
+`ffmpeg` is required; the Docker image has it, and without one on `PATH` the panel uses the binary
+bundled with `imageio-ffmpeg` (that is what makes Windows work). `ffprobe` is recommended: it lets
+the panel read which tracks a file in the library already carries. Without it, an existing file
+counts as complete.
 
 ### Embedding as a Jellyfin custom tab
 
-Point an iframe at the panel; nothing else is required. Sign in once inside the tab and stay signed
-in — the session lasts **30 days** and renews on every visit, so in practice you log in once and
-forget about it.
+Point an iframe at the panel and sign in once inside it; the session lasts 30 days and renews on
+every visit.
 
-With Jellyfin and the panel on subdomains of the same domain over HTTPS — say `jf.example.com` and
-`request.example.com` — the frame is same-site and the session cookie is sent inside it with the
-default `COOKIE_SAMESITE=lax`. On different domains, or different schemes, the frame is cross-site
-and a `Lax` cookie is dropped silently: every request inside the frame looks logged out and login
-bounces back on itself, which reads as an infinite loop. Either set `COOKIE_SAMESITE=none` together
-with `COOKIE_SECURE=1` — browsers reject a `SameSite=None` cookie that is not also `Secure` — or
-reverse-proxy the panel under the same site as Jellyfin.
+- **Same site** (e.g. `jf.example.com` and `request.example.com`, both HTTPS): works as is.
+- **Different domains or schemes**: set `COOKIE_SAMESITE=none` and `COOKIE_SECURE=1`, or proxy the
+  panel under Jellyfin's site — otherwise login loops inside the frame.
+- Chromium blocks a public page framing a private address (and the reverse): both must be on the
+  same side.
 
-Chromium browsers separately enforce Private Network Access: the Jellyfin page and the panel must
-both resolve to public addresses, or both to private ones, from the browser's point of view. Mixing
-tiers fails with "the connection was blocked".
+`POST /api/auth/jellyfin-token` trades a Jellyfin access token for a panel session, for a script on
+the Jellyfin page that wants to skip even that login. Do not put the script in the tab HTML: scripts
+injected that way never run.
 
-`POST /api/auth/jellyfin-token` trades an already-issued Jellyfin access token for a panel session,
-for skipping even that one login. It needs a script running on the Jellyfin page, which posts the
-token to the frame. Do not put that script in the custom tab HTML: tab content is injected as a
-string, so quoting breaks the page, and `<script>` tags inserted that way never execute.
+### The source
 
----
-
-## When the source moves
-
-The source's domain changes every few weeks, and until now that simply stopped the panel: searches
-failed and nothing said why. It now notices, reads the current address from a public page, checks
-it actually serves the source, and shows a banner offering to switch.
-
-It **proposes**; you apply. That page is edited by people nobody here controls, and the domain
-decides where every search, image request and download referer goes — so adopting one because a web
-page said so, with nobody looking, is not something the panel does by default. Only second-level
-domains whose name matches the expected one are ever considered, and only if they answer like the
-source. Anything refused is reported rather than swallowed, because a genuine rebrand and an edited
-page look identical from the inside; you can always type a domain in by hand.
-
-**Impostazioni → Sorgente** has a switch for adopting the new domain without asking, off unless you
-turn it on, and a "Controlla ora" button.
+- **Domain changes**: when searches start failing, the panel reads the current address from a
+  public page, checks it really serves the source, and shows a banner to switch. It **proposes**,
+  you apply — **Impostazioni → Sorgente** can adopt it automatically, off by default — and only
+  second-level domains with the expected name are ever considered.
+- **Metadata** comes from the source's own title page: nothing to configure, no account, no extra
+  request. Artwork is proxied, so the browser talks to nobody else.
+- **When the stream will not resolve** (the embed page sits behind Cloudflare), the title page says
+  so instead of offering a download that would fail minutes later.
 
 ---
 
-## Metadata
+## MCP server for AI agents
 
-Opening a title shows its plot, genres, rating, backdrop and trailer. All of it comes from the
-source's own title page — the same page the panel already reads — so there is **nothing to
-configure, no account anywhere, and no request beyond the one already being made**.
+The panel can act as an [MCP](https://modelcontextprotocol.io) server at `/mcp`, so an agent
+(Claude Code, Cursor, any Streamable HTTP client) can search, download, follow series and work the
+request queue. Same port, proxy and TLS as the interface.
 
-TMDB was tried as a second provider and dropped. Measured on real titles it was not an upgrade: the
-site copies its synopses from TMDB, so the text was usually identical, while the round trip lost a
-trailer on one title, a logo on another and 1100 characters of plot on a third.
-
-Artwork is proxied through the panel, so the browser never talks to anybody else.
-Metadata is fetched when you open a title, never for a whole page of search results.
-
----
-
-## When the stream will not resolve
-
-The video is resolved through the source's embed page, which sits behind
-Cloudflare and occasionally refuses. When that happens the title's page now says
-so, instead of leaving you with a download button that looks fine and a job that
-fails minutes later.
-
-A second route through another provider was built and then removed: the service
-it relied on no longer publishes anything usable without reverse-engineering its
-internals, which would break silently every time they deploy. The seam it plugged
-into is still there, so adding one later is a small change rather than a new
-feature.
-
----
-
-## After a download
-
-**Impostazioni → Hook** can tell something else that a file has landed.
-
-- **Jellyfin**: one switch, using the server already configured for login. The library updates
-  immediately instead of on Jellyfin's own schedule.
-- **Webhook**: a URL, a method and an optional body, where `{title}`, `{path}`, `{status}`,
-  `{type}`, `{season}`, `{episode}`, `{year}` and `{error}` are substituted. With no body a JSON
-  object carrying all of them is sent.
-
-There is no "run a command" hook, deliberately: on a panel running without login, settings are open
-to every visitor, and a command would hand them a shell. A webhook can point at your own network —
-that is how it reaches Jellyfin — so the panel reports only whether the call succeeded, never what
-came back.
-
----
-
-## Naming
-
-**Impostazioni → Nomi** sets how files and folders are named, per type. Each field is left blank
-when it matches the default, and shows that default as its placeholder — so an untouched field
-reads as "nothing changed here" rather than as a value somebody chose. Saving a blank field keeps
-the default.
-
-The defaults follow the structure [Jellyfin's own documentation](https://jellyfin.org/docs/general/server/media/movies/)
-recommends, which is the layout below. Change them only if your library already follows a different
-convention: Jellyfin recognises this one with no configuration at all.
-
-Placeholders: `{title}`, `{year}`, `{season}`, `{season2}`, `{episode}`, `{episode2}` — the `2`
-variants are zero-padded. Anything in square brackets appears only if the placeholders inside it
-have a value, so `[ ({year})]` disappears entirely for a title with no year. Each field previews
-itself as you type.
-
-Changing a rule does not rename what is already there. Existing files keep being recognised, so
-nothing is downloaded twice; they simply keep their old names until you rename them in the file
-manager.
-
----
-
-## Model Context Protocol (MCP)
-
-The panel can act as an MCP server, so an AI agent (Claude Code, Cursor, or any
-client speaking Streamable HTTP) can search titles, start and watch downloads,
-follow series and file or approve requests. It is served by the panel itself at
-`/mcp` — no extra port, and the same reverse proxy and TLS as the web interface.
-
-Off by default. Enable it under **Impostazioni → MCP**, then generate a token.
-The token is shown once (only its hash is stored), and **the agent acts as the
-user who generated it, with that user's current permissions**: an agent cannot
-download if its owner cannot, and the token stops working if the owner is
-disabled or removed. Requests it files are that user's requests.
-
-Client configuration (the settings page shows it pre-filled):
+Enable it in **Impostazioni → MCP** and generate a token, shown once. **The agent acts as the user
+who generated it, with that user's current permissions**, and stops working if they are disabled.
 
 ```json
 {
@@ -657,42 +478,18 @@ Client configuration (the settings page shows it pre-filled):
 }
 ```
 
-With Claude Code: `claude mcp add --transport http streamingcommunity https://panel.example.com/mcp --header "Authorization: Bearer <TOKEN>"`.
+Claude Code: `claude mcp add --transport http streamingcommunity https://panel.example.com/mcp --header "Authorization: Bearer <TOKEN>"`.
 
-Tools: `search_content`, `get_content_details`, `get_series_episodes`,
-`get_anime_episodes`, `get_home_shelves`, `download_film`, `download_episode`,
-`download_season`, `download_anime_episode`, `list_downloads`,
-`get_download_progress`, `cancel_download`, `retry_download`, `follow_series`,
-`list_followed_series`, `unfollow_series`, `check_series_now`, `submit_request`,
-`list_requests`, `approve_request`, `get_system_status`, `list_libraries`.
+<details>
+<summary>Tools</summary>
 
----
+`search_content`, `get_content_details`, `get_series_episodes`, `get_anime_episodes`,
+`get_home_shelves`, `download_film`, `download_episode`, `download_season`,
+`download_anime_episode`, `list_downloads`, `get_download_progress`, `cancel_download`,
+`retry_download`, `follow_series`, `list_followed_series`, `unfollow_series`, `check_series_now`,
+`submit_request`, `list_requests`, `approve_request`, `get_system_status`, `list_libraries`.
 
-## Output structure
-
-```
-videos/
-├── Movie (2020)/
-│   ├── Movie (2020).mkv
-│   └── Movie (2020).en.vtt
-└── Series (2019)/
-    └── Season 01/
-        ├── Series S01E01.mkv
-        └── Series S01E02.mkv
-```
-
-The container is yours to pick, in **Settings -> Download -> Output format**: `.mkv` (the default,
-which holds any combination of tracks) or `.mp4`, for devices that cannot play Matroska — plenty of
-older smart TVs, Chromecast and consoles. Nothing is re-encoded either way, so the choice costs no
-download time: the source is already H.264 with AAC audio, which both containers take as they are.
-
-Subtitles follow a second setting: muxed into the file, or written beside it as
-`{name}.{lang}.vtt`, the layout Jellyfin expects. Inside an MP4 they have to be converted to
-`mov_text`, which drops colours, bold and positioning — keeping them as separate files avoids that
-entirely.
-
-Changing either setting leaves what is already downloaded alone. Both extensions keep counting as
-present, so nothing is re-downloaded because of it.
+</details>
 
 ---
 
