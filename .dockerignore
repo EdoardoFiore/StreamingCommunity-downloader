@@ -1,5 +1,7 @@
 # A separate image: see updater/Dockerfile.
 updater/
+# The updater for installs without Docker; a container updates by image.
+update.py
 
 __pycache__
 *.pyc
