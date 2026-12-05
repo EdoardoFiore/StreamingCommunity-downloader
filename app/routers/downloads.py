@@ -62,6 +62,9 @@ class FilmDownloadRequest(BaseModel):
     year: str | None = None
     audio_languages: list[str] = ["ita"]
     subtitle_languages: list[str] = ["ita", "eng"]
+    # Download even though the library already holds this film with every
+    # track asked for. Only ever set after a person confirmed it (#56).
+    force: bool = False
 
 
 class EpisodeDownloadRequest(BaseModel):
@@ -368,18 +371,92 @@ async def download_anime_all(body: AnimeAllDownloadRequest, http_request: HttpRe
     return {**result, "status": "scheduled" if body.scheduled_at else "queued"}
 
 
+# ── Film already in the library (#56) ──────────────────────────────────────────
+
+def _merged(chosen: list[str], present: list[str]) -> list[str]:
+    """The chosen tracks first, in their order, then what the file already had."""
+    return list(dict.fromkeys([*chosen, *(c for c in present if c != "und")]))
+
+
+def _film_tracks(body: FilmDownloadRequest) -> tuple[list[str], list[str], dict | None]:
+    """The tracks to download, after asking the library what it already holds.
+
+    The direct path used to download blind: a film already there was fetched
+    again and overwritten with only the tracks picked this time, so an English
+    track a request had added earlier quietly disappeared. Now it gets the
+    request path's answer (``resolver.film_on_disk``):
+
+    - nothing on disk: the choice as it is;
+    - a file missing some chosen track: the choice *plus* every track the file
+      already holds, since the download replaces it - adding a language must
+      not take another away;
+    - a file holding everything chosen: 409, unless ``force`` says a person
+      saw that and wants it again, in which case the choice is taken as given.
+    """
+    from app.requests import resolver
+
+    audio, subtitles = body.audio_languages, body.subtitle_languages
+    state = resolver.film_on_disk(body.id, body.title, body.year, audio, subtitles)
+    if state is None:
+        return audio, subtitles, None
+
+    missing, present = state["missing"], state["present"]
+    if not missing["audio"] and not missing["subtitles"]:
+        if body.force:
+            return audio, subtitles, {"replaced": True, "present": present}
+        raise HTTPException(status_code=409, detail={
+            "code": "in_library",
+            "message": f"{body.title} è già in libreria",
+            "present": present,
+        })
+
+    if present is not None:
+        audio = _merged(audio, present["audio"])
+        subtitles = _merged(subtitles, present["subtitles"])
+    return audio, subtitles, {"added": missing, "present": present}
+
+
+# ── What the download forms start from ─────────────────────────────────────────
+
+# Everyone who sees a download form or the downloads page: the requester picks
+# tracks too, and an approver watches the line.
+CAN_SEE_DOWNLOADS = [Depends(require(
+    Permission.DOWNLOAD, Permission.REQUEST, Permission.MANAGE_REQUESTS, mode="or"))]
+
+
+@router.get("/preferences", dependencies=CAN_SEE_DOWNLOADS)
+def download_preferences():
+    """The tracks a form starts with selected (#55), and the download window (#54).
+
+    Not under /api/domain/settings: that is MANAGE_SETTINGS, and the people
+    who need these two answers are the ones picking tracks and waiting for a
+    download, who mostly cannot change either.
+    """
+    from app import download_window
+    from app.config import get_settings
+
+    settings = get_settings()
+    return {
+        "audio_languages": settings.get("default_audio_languages") or ["ita"],
+        "subtitle_languages": settings.get("default_subtitle_languages") or [],
+        "window": download_window.status(),
+    }
+
+
 # ── Immediate downloads ────────────────────────────────────────────────────────
 
 @router.post("/film", status_code=202, dependencies=CAN_DOWNLOAD)
 def download_film(body: FilmDownloadRequest, http_request: HttpRequest):
+    domain = _domain()
+    audio, subtitles, library = _film_tracks(body)
     job_id = job_manager.submit_film(
-        body.id, body.title, _domain(), year=body.year,
-        audio_languages=body.audio_languages,
-        subtitle_languages=body.subtitle_languages,
+        body.id, body.title, domain, year=body.year,
+        audio_languages=audio,
+        subtitle_languages=subtitles,
         user_id=_acting_user_id(http_request),
         tmdb_id=_tmdb_id("movie", body.id),
     )
-    return {"job_id": job_id, "status": "queued"}
+    return {"job_id": job_id, "status": "queued", "library": library}
 
 
 @router.post("/episode", status_code=202, dependencies=CAN_DOWNLOAD)
@@ -413,13 +490,16 @@ def download_anime(body: AnimeDownloadRequest, http_request: HttpRequest):
 
 @router.post("/schedule/film", status_code=202, dependencies=CAN_DOWNLOAD)
 def schedule_film(body: FilmScheduleRequest, http_request: HttpRequest):
+    domain = _domain()
+    audio, subtitles, library = _film_tracks(body)
     job_id = job_manager.schedule_film(
-        body.id, body.title, _domain(), body.scheduled_at, year=body.year,
-        audio_languages=body.audio_languages,
-        subtitle_languages=body.subtitle_languages,
+        body.id, body.title, domain, body.scheduled_at, year=body.year,
+        audio_languages=audio,
+        subtitle_languages=subtitles,
         user_id=_acting_user_id(http_request),
     )
-    return {"job_id": job_id, "status": "scheduled", "scheduled_at": body.scheduled_at.isoformat()}
+    return {"job_id": job_id, "status": "scheduled",
+            "scheduled_at": body.scheduled_at.isoformat(), "library": library}
 
 
 @router.post("/schedule/episode", status_code=202, dependencies=CAN_DOWNLOAD)

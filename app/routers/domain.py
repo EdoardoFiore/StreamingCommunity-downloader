@@ -6,7 +6,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
 
-from app import config
+import re
+
+from app import config, download_window
 from app.auth.deps import require
 from app.auth.permissions import Permission
 from app.config import get_settings, save_settings
@@ -38,6 +40,9 @@ def _read_data() -> dict:
 
 
 _update_data = config.update_data
+
+# A source's language code, optionally "forced-": what the title page's chips carry.
+_LANGUAGE_CODE = re.compile(r"(forced-)?[a-z]{2,3}")
 
 
 class DomainUpdate(BaseModel):
@@ -237,6 +242,36 @@ class SettingsUpdate(BaseModel):
     # fields, so the switch reported "Salvato." and saved nothing.
     jellyfin_refresh_on_download: bool | None = None
     mcp_enabled: bool | None = None
+    download_window_enabled: bool | None = None
+    download_window: list[list[int]] | None = None
+    download_window_timezone: str | None = None
+    default_audio_languages: list[str] | None = None
+    default_subtitle_languages: list[str] | None = None
+
+    @field_validator("download_window")
+    @classmethod
+    def _check_window(cls, value):
+        return None if value is None else download_window.normalize_grid(value)
+
+    @field_validator("download_window_timezone")
+    @classmethod
+    def _check_timezone(cls, value):
+        return None if value is None else download_window.validate_timezone(value)
+
+    @field_validator("default_audio_languages", "default_subtitle_languages")
+    @classmethod
+    def _check_languages(cls, value):
+        if value is None:
+            return None
+        if len(value) > 12:
+            raise ValueError("Troppe lingue")
+        clean = []
+        for code in value:
+            code = str(code).strip().lower()
+            if not _LANGUAGE_CODE.fullmatch(code):
+                raise ValueError(f"Codice lingua non valido: {code!r}")
+            clean.append(code)
+        return list(dict.fromkeys(clean))
 
     @field_validator("naming_templates")
     @classmethod
@@ -320,7 +355,16 @@ def set_app_settings(body: SettingsUpdate):
             )
 
     new_settings = {**get_settings(), **provided}
+    # Judged on the merged result: the switch and the grid save separately,
+    # and either half can be the one that makes the window never open.
+    if new_settings.get("download_window_enabled") and not any(
+            download_window.normalize_grid(new_settings["download_window"])):
+        raise HTTPException(
+            status_code=400,
+            detail="La finestra dei download non ha nessuna ora: i download non partirebbero mai",
+        )
     save_settings(new_settings)
+    download_window.invalidate()
     from app.jobs import job_manager
     job_manager.update_max_concurrent(new_settings["max_concurrent_downloads"])
     return new_settings

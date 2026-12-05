@@ -89,7 +89,10 @@ async def _call(handler, *args, **kwargs):
             return await handler(*args, **kwargs)
         return await asyncio.to_thread(handler, *args, **kwargs)
     except HTTPException as exc:
-        raise ToolError(str(exc.detail)) from exc
+        detail = exc.detail
+        if isinstance(detail, dict):
+            detail = detail.get("message") or detail
+        raise ToolError(str(detail)) from exc
 
 
 def _model(cls, **fields):
@@ -235,8 +238,12 @@ async def download_film(
     year: str | None = None,
     audio_languages: list[str] = ["ita"],
     subtitle_languages: list[str] = ["ita", "eng"],
+    force: bool = False,
 ) -> dict:
     """Download a StreamingCommunity film straight into the library.
+
+    A film already in the library with every chosen track is refused; one that
+    lacks some of them is downloaded again with its existing tracks kept.
 
     Args:
         film_id: The film id, from search.
@@ -244,10 +251,13 @@ async def download_film(
         year: Release year, used in the folder name.
         audio_languages: Audio tracks to keep.
         subtitle_languages: Subtitle tracks to keep.
+        force: Download again even if the library already has it. Only when the
+            user explicitly asked to replace the file.
     """
     user = _user(Permission.DOWNLOAD)
     body = _model(downloads_router.FilmDownloadRequest, id=film_id, title=title, year=year,
-                  audio_languages=audio_languages, subtitle_languages=subtitle_languages)
+                  audio_languages=audio_languages, subtitle_languages=subtitle_languages,
+                  force=force)
     return await _call(downloads_router.download_film, body, _request_as(user))
 
 

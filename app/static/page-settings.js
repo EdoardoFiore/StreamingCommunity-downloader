@@ -14,6 +14,7 @@ const _SETTINGS_FEEDBACK_IDS = [
   'domain-recovery-feedback', 'hosts-feedback',
   'jf-refresh-feedback', 'hooks-feedback', 'naming-feedback',
   'output-feedback', 'mcp-feedback', 'updates-feedback',
+  'dw-feedback', 'dl-defaults-feedback',
 ];
 
 function _feedback(id, message = '', kind = 'muted') {
@@ -36,7 +37,8 @@ const _SETTINGS_TAB_LOADERS = {
   nomi: () => loadNamingTemplates(),
   // Both read the same endpoint, and _loadAppSettings() shares the promise, so
   // this is still one fetch.
-  download: () => Promise.all([loadPerfSettings(), loadOutputSettings()]),
+  download: () => Promise.all([loadPerfSettings(), loadOutputSettings(),
+                               loadDownloadWindow(), loadDownloadDefaults()]),
   accesso: () => loadJellyfinSettings(),
   notifiche: () => loadNotificationChannels(),
   hook: () => Promise.all([loadJellyfinRefresh(), loadHooks()]),
@@ -794,6 +796,192 @@ async function checkDomainNow() {
   finally { btn.disabled = false; }
 }
 
+// ── Orari dei download (#54) ─────────────────────────────────────────────────
+//
+// Seven rows by twenty-four hours, painted with the pointer: press on a cell
+// and drag, and every cell crossed takes the value the first one flipped to.
+// pointermove + elementFromPoint rather than pointerenter, because a touch
+// pointer is captured by the cell it started on and enters nothing else.
+//
+// The hours are the browser's local hours, and its timezone travels with them:
+// the server judges the grid in that zone, not in its own (usually UTC).
+
+const _DW_DAYS = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+let _dwGrid = Array.from({ length: 7 }, () => Array(24).fill(false));
+let _dwPaint = null;      // the value being painted while the pointer is down
+let _dwWired = false;
+
+function _browserZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; }
+  catch { return ''; }
+}
+
+function _dwRender() {
+  const el = document.getElementById('dw-grid');
+  if (!el) return;
+  const hours = Array.from({ length: 24 }, (_, h) =>
+    `<div class="dw-head" data-dw-hour="${h}" title="Tutta la colonna">${String(h).padStart(2, '0')}</div>`).join('');
+  const rows = _dwGrid.map((day, d) =>
+    `<div class="dw-day" data-dw-day="${d}" title="Tutta la riga">${_DW_DAYS[d]}</div>`
+    + day.map((on, h) => `<div class="dw-cell${on ? ' is-on' : ''}" data-dw-cell="${d},${h}"
+         title="${_DW_DAYS[d]} ${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00"></div>`).join('')
+  ).join('');
+  el.innerHTML = `<div></div>${hours}${rows}`;
+  el.classList.toggle('is-disabled', !document.getElementById('dw-enabled')?.checked);
+  if (!_dwWired) _dwWire(el);
+}
+
+function _dwSetCell(cell, value) {
+  const [d, h] = cell.dataset.dwCell.split(',').map(Number);
+  if (_dwGrid[d][h] === value) return;
+  _dwGrid[d][h] = value;
+  cell.classList.toggle('is-on', value);
+}
+
+function _dwWire(el) {
+  _dwWired = true;
+  el.addEventListener('pointerdown', e => {
+    const cell = e.target.closest('.dw-cell');
+    if (cell) {
+      e.preventDefault();
+      cell.releasePointerCapture?.(e.pointerId);
+      const [d, h] = cell.dataset.dwCell.split(',').map(Number);
+      _dwPaint = !_dwGrid[d][h];
+      _dwSetCell(cell, _dwPaint);
+      return;
+    }
+    const day = e.target.closest('[data-dw-day]');
+    const hour = e.target.closest('[data-dw-hour]');
+    if (day) {
+      const d = Number(day.dataset.dwDay);
+      const value = !_dwGrid[d].every(Boolean);
+      _dwGrid[d] = Array(24).fill(value);
+      _dwRender();
+    } else if (hour) {
+      const h = Number(hour.dataset.dwHour);
+      const value = !_dwGrid.every(day => day[h]);
+      _dwGrid.forEach(day => { day[h] = value; });
+      _dwRender();
+    }
+  });
+  el.addEventListener('pointermove', e => {
+    if (_dwPaint === null) return;
+    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.dw-cell');
+    if (cell && el.contains(cell)) _dwSetCell(cell, _dwPaint);
+  });
+  const stop = () => { _dwPaint = null; };
+  window.addEventListener('pointerup', stop);
+  window.addEventListener('pointercancel', stop);
+  document.getElementById('dw-enabled')?.addEventListener('change', () =>
+    el.classList.toggle('is-disabled', !document.getElementById('dw-enabled').checked));
+}
+
+function dwPreset(name) {
+  _dwGrid = Array.from({ length: 7 }, () =>
+    Array.from({ length: 24 }, (_, h) => name === 'all' || (name === 'nights' && h < 7)));
+  _dwRender();
+}
+
+async function loadDownloadWindow() {
+  const data = await _loadAppSettings();
+  if (!data) return;
+  const stored = Array.isArray(data.download_window) && data.download_window.length === 7
+    ? data.download_window : Array.from({ length: 7 }, () => [0, 1, 2, 3, 4, 5, 6]);
+  _dwGrid = stored.map(hours => Array.from({ length: 24 }, (_, h) => hours.includes(h)));
+  document.getElementById('dw-enabled').checked = !!data.download_window_enabled;
+  const here = _browserZone();
+  const saved = data.download_window_timezone || '';
+  document.getElementById('dw-zone').textContent = saved && saved !== here
+    ? `Orari salvati nel fuso ${saved}. Salvando ora passeranno al fuso di questo browser, ${here || 'quello del server'}.`
+    : `Ore nel fuso orario ${here || 'del server'}.`;
+  _dwRender();
+}
+
+async function saveDownloadWindow() {
+  const btn = document.getElementById('save-dw-btn');
+  const enabled = document.getElementById('dw-enabled').checked;
+  const grid = _dwGrid.map(day => day.flatMap((on, h) => on ? [h] : []));
+  if (enabled && !grid.some(day => day.length)) {
+    _feedback('dw-feedback', 'Nessuna ora selezionata: i download non partirebbero mai.', 'danger');
+    return;
+  }
+  btn.disabled = true;
+  _feedback('dw-feedback', 'Salvataggio...');
+  try {
+    await api.put('/api/domain/settings', {
+      download_window_enabled: enabled,
+      download_window: grid,
+      download_window_timezone: _browserZone(),
+    });
+    resetDownloadPrefs();
+    _feedback('dw-feedback', 'Salvato.', 'success');
+    showToast('Orari dei download salvati', 'success');
+    document.getElementById('dw-zone').textContent = `Ore nel fuso orario ${_browserZone() || 'del server'}.`;
+  } catch (e) { _feedback('dw-feedback', errText(e, 'Errore salvataggio.'), 'danger'); }
+  finally { btn.disabled = false; }
+}
+
+// ── Lingue predefinite (#55) ─────────────────────────────────────────────────
+//
+// Toggles, kept in the order they were switched on: the first audio language is
+// the file's main track, and an anime's version.
+
+let _dlDefaults = { audio: ['ita'], subs: ['forced-ita', 'eng'] };
+
+function _dlRenderDefaults() {
+  const known = Object.keys(LANG_NAMES);
+  const options = {
+    audio: [...new Set([..._dlDefaults.audio, ...known])],
+    subs: [...new Set(['forced-ita', ..._dlDefaults.subs, ...known])],
+  };
+  for (const which of ['audio', 'subs']) {
+    const picked = _dlDefaults[which];
+    const el = document.getElementById(which === 'audio' ? 'dl-default-audio' : 'dl-default-subs');
+    el.innerHTML = options[which].map(code => {
+      const i = picked.indexOf(code);
+      const n = which === 'audio' && i >= 0 && picked.length > 1 ? `<span class="dl-lang-n">${i + 1}</span>` : '';
+      return `<button type="button" class="th-track dl-lang-chip${i >= 0 ? ' on' : ''}"
+                data-action="dl:toggleLang" data-which="${which}" data-code="${escapeHtml(code)}">${escapeHtml(langName(code))}${n}</button>`;
+    }).join('');
+  }
+}
+
+function dlToggleLang(which, code) {
+  const list = _dlDefaults[which];
+  _dlDefaults[which] = list.includes(code) ? list.filter(c => c !== code) : [...list, code];
+  _dlRenderDefaults();
+}
+
+async function loadDownloadDefaults() {
+  const data = await _loadAppSettings();
+  if (!data) return;
+  _dlDefaults = {
+    audio: [...(data.default_audio_languages || ['ita'])],
+    subs: [...(data.default_subtitle_languages || [])],
+  };
+  _dlRenderDefaults();
+}
+
+async function saveDownloadDefaults() {
+  const btn = document.getElementById('save-dl-defaults-btn');
+  if (!_dlDefaults.audio.length) {
+    _feedback('dl-defaults-feedback', 'Scegli almeno una lingua audio.', 'danger');
+    return;
+  }
+  btn.disabled = true;
+  _feedback('dl-defaults-feedback', 'Salvataggio...');
+  try {
+    await api.put('/api/domain/settings', {
+      default_audio_languages: _dlDefaults.audio,
+      default_subtitle_languages: _dlDefaults.subs,
+    });
+    resetDownloadPrefs();
+    _feedback('dl-defaults-feedback', 'Salvato.', 'success');
+    showToast('Lingue predefinite salvate', 'success');
+  } catch (e) { _feedback('dl-defaults-feedback', errText(e, 'Errore salvataggio.'), 'danger'); }
+  finally { btn.disabled = false; }
+}
+
 async function savePerfSettings() {
   const btn = document.getElementById('save-perf-btn');
   const concurrent = parseInt(document.getElementById('setting-max-concurrent').value, 10);
@@ -1093,6 +1281,10 @@ registerActions({
   'cfg:resetNaming':      () => resetNamingTemplates(),
   'cfg:savePerf':         () => savePerfSettings(),
   'cfg:saveOutput':       () => saveOutputSettings(),
+  'dw:preset':            d => dwPreset(d.preset),
+  'dw:save':              () => saveDownloadWindow(),
+  'dl:toggleLang':        d => dlToggleLang(d.which, d.code),
+  'dl:saveDefaults':      () => saveDownloadDefaults(),
   'cfg:jfConnect':        d => connectJellyfin(d.reconfigure === '1'),
   'cfg:jfReconfigure':    () => toggleJellyfinReconfigure(),
   'cfg:saveJfRefresh':    () => saveJellyfinRefresh(),

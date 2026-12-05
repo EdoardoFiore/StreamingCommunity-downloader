@@ -382,6 +382,23 @@ def existing_file(request: models.Request) -> str | None:
     return first_existing(*_destinations(request)) or _registered_file(request)
 
 
+def _draft(media_type: str, source: str, external_id, title: str, year, *,
+           season=None, episode_number=None, anime_type: str | None = None,
+           audio_languages: list[str] | None = None,
+           subtitle_languages: list[str] | None = None) -> models.Request:
+    """A request that was never filed, to ask the library check about a download."""
+    return models.Request(
+        id=0, content_key="", source=source, media_type=media_type,
+        external_id=str(external_id), slug=None, title=title, year=year, poster=None,
+        season=season, episode_number=episode_number, anime_type=anime_type,
+        audio_languages=list(audio_languages or []),
+        subtitle_languages=list(subtitle_languages or []), available_snapshot=None,
+        status=models.PENDING, problem=None, denial_reason=None, requested_by=0,
+        decided_by=None, decided_at=None, job_id=None, output_path=None,
+        created_at="", updated_at="",
+    )
+
+
 def episode_on_disk(media_type: str, source: str, external_id, title: str, year,
                     season, episode_number, anime_type: str | None = None) -> bool:
     """Whether one episode already has a file, by the same check a request gets.
@@ -390,15 +407,8 @@ def episode_on_disk(media_type: str, source: str, external_id, title: str, year,
     languages: a person picking "solo mancanti" means files that are absent,
     and a file with one track too few is still a file they chose to keep.
     """
-    draft = models.Request(
-        id=0, content_key="", source=source, media_type=media_type,
-        external_id=str(external_id), slug=None, title=title, year=year, poster=None,
-        season=season, episode_number=str(episode_number), anime_type=anime_type,
-        audio_languages=[], subtitle_languages=[], available_snapshot=None,
-        status=models.PENDING, problem=None, denial_reason=None, requested_by=0,
-        decided_by=None, decided_at=None, job_id=None, output_path=None,
-        created_at="", updated_at="",
-    )
+    draft = _draft(media_type, source, external_id, title, year,
+                   season=season, episode_number=str(episode_number), anime_type=anime_type)
     try:
         return existing_file(draft) is not None
     except Exception:
@@ -433,6 +443,41 @@ def library_gap(request: models.Request) -> dict | None:
         logger.info("Cannot inspect %s; assuming it satisfies the request", path)
         return {"audio": [], "subtitles": []}
     return gap
+
+
+def film_on_disk(film_id, title: str, year, audio_languages: list[str],
+                 subtitle_languages: list[str]) -> dict | None:
+    """What the library already holds of a film about to be downloaded directly (#56).
+
+    ``None`` when there is no file. Otherwise ``{"path", "present", "missing"}``:
+    ``present`` is the file's languages as lists, or None when it cannot be
+    inspected; ``missing`` is what the chosen tracks would add, empty on both
+    axes when the file already satisfies them - including when it cannot be
+    read, the same assumption ``library_gap`` makes, or every film would look
+    incomplete on a panel without ffprobe.
+
+    The same check a request gets, so the two paths cannot disagree about
+    whether a film is in the library. Never raises: a broken check must not
+    stop a download, and downloading is the recoverable mistake.
+    """
+    draft = _draft(FILM, "streamingcommunity", film_id, title, year,
+                   audio_languages=audio_languages, subtitle_languages=subtitle_languages)
+    try:
+        path = existing_file(draft)
+        if path is None:
+            return None
+        present = probe.media_languages(path)
+        gap = probe.missing_languages(path, audio_languages, subtitle_languages)
+    except Exception:
+        logger.exception("Library check failed for film %s", film_id)
+        return None
+    if present is not None:
+        present = {kind: sorted(codes) for kind, codes in present.items()}
+    return {
+        "path": path,
+        "present": present,
+        "missing": gap or {"audio": [], "subtitles": []},
+    }
 
 
 def is_in_library(request: models.Request) -> bool:

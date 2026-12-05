@@ -105,6 +105,19 @@ SETTINGS_DEFAULTS = {
     "subtitle_mode": "embed",
     # The MCP endpoint at /mcp. Off by default: it lets an agent act as a user.
     "mcp_enabled": False,
+    # The hours of the week downloads may start in (#54): seven lists of
+    # hours, Monday first, in download_window_timezone ("" = the server's).
+    # Read only through app.download_window. Off by default: a fresh panel
+    # downloads whenever it is asked to, as it always has.
+    "download_window_enabled": False,
+    "download_window": [list(range(0, 7)) for _ in range(7)],
+    "download_window_timezone": "",
+    # The tracks the title page starts with selected (#55). A "forced-xxx"
+    # subtitle falls back to the full "xxx" track where the title has no
+    # forced one - which is what these two reproduce: the choice the page made
+    # on its own before this was a setting.
+    "default_audio_languages": ["ita"],
+    "default_subtitle_languages": ["forced-ita", "eng"],
 }
 
 
