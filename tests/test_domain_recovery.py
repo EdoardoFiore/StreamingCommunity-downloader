@@ -47,9 +47,11 @@ def _reset_module_state():
     """The pending candidate and the throttle are process-wide by design."""
     domain_recovery.clear_pending()
     domain_recovery._last_check_at = None
+    domain_recovery._last_check = None
     yield
     domain_recovery.clear_pending()
     domain_recovery._last_check_at = None
+    domain_recovery._last_check = None
 
 
 @pytest.fixture
@@ -325,6 +327,50 @@ def test_applying_keeps_the_rest_of_data_json(monkeypatch, _configured_domain, p
     assert stored["libraries"] == [{"type": "film", "path": "/srv/films"}]
 
 
+# ── How a check ended (#58) ───────────────────────────────────────────────────
+
+def _serve(monkeypatch, *hosts):
+    html = "".join(f'<a href="https://{h}/">x</a>' for h in hosts)
+    monkeypatch.setattr(domain_recovery.requests, "get", lambda *a, **k: _FakeResponse(html))
+
+
+@pytest.mark.parametrize("hosts, outcome", [
+    (["streamingcommunityz.rodeo"], "found"),
+    (["example.test"], "only_current"),
+    (["example.test", "telegra.ph"], "rejected"),
+    (["streamingcommunityx.dead"], "rejected"),
+    ([], "empty"),
+])
+def test_the_outcome_names_why_there_is_no_candidate(monkeypatch, broken_source, hosts, outcome):
+    _serve(monkeypatch, *hosts)
+
+    result = domain_recovery.run_check(force=True)
+
+    assert result["outcome"] == outcome
+    assert bool(result["candidate"]) is (outcome == "found")
+    assert domain_recovery.last_check()["outcome"] == outcome
+
+
+def test_an_unreadable_page_is_its_own_outcome(monkeypatch, broken_source):
+    monkeypatch.setattr(domain_recovery.requests, "get", lambda *a, **k: _FakeResponse("", 503))
+
+    assert domain_recovery.run_check(force=True)["outcome"] == "page_error"
+
+
+def test_a_working_domain_needs_no_search(monkeypatch, _configured_domain, page):
+    monkeypatch.setattr(domain_recovery, "get_domain_version", lambda host: "v1")
+
+    assert domain_recovery.run_check()["outcome"] == "not_needed"
+
+
+def test_a_throttled_check_does_not_replace_the_last_one(broken_source):
+    domain_recovery.run_check()
+    before = domain_recovery.last_check()
+
+    assert domain_recovery.run_check()["outcome"] is None
+    assert domain_recovery.last_check() == before
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 def _csrf(admin):
@@ -347,6 +393,21 @@ def test_the_candidate_endpoint_reports_the_pending_one(client, admin, monkeypat
 
     body = client.get("/api/domain/candidate").json()
     assert body["candidate"]["host"] == "streamingcommunityz.rodeo"
+
+
+def test_never_checked_is_told_apart_from_nothing_found(
+    client, admin, monkeypatch, broken_source
+):
+    assert client.get("/api/domain/candidate").json() == {"candidate": None, "last_check": None}
+
+    _serve(monkeypatch, "example.test")
+    client.post("/api/domain/check", headers=_csrf(admin))
+
+    body = client.get("/api/domain/candidate").json()
+    assert body["candidate"] is None
+    assert body["last_check"]["outcome"] == "only_current"
+    assert body["last_check"]["current_ok"] is False
+    assert body["last_check"]["at"] > 0
 
 
 def test_applying_without_a_candidate_is_a_conflict(client, admin):
