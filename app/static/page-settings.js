@@ -28,7 +28,7 @@ function _feedback(id, message = '', kind = 'muted') {
 // modal no longer waits on the slowest section (disk usage stats every library
 // path, on an NFS mount that can be asleep).
 const _SETTINGS_TAB_LOADERS = {
-  sorgente: () => Promise.all([loadDomainRecoverySettings(), loadHosts()]),
+  sorgente: () => Promise.all([loadDomainRecoverySettings(), loadDomainLastCheck(), loadHosts()]),
   // Loaded here rather than at boot. It was the one settings pane fed by a
   // prefetch the whole application waited on before it could show any page
   // at all, for data only this tab reads.
@@ -763,6 +763,44 @@ async function saveDomainRecovery() {
   finally { btn.disabled = false; }
 }
 
+// What a check found, as [text, kind]. Red is kept for a check that could not
+// do its job: a domain that does not answer with nothing to replace it is a
+// warning, since the panel did look and there is nothing more it can do.
+function _domainCheckMessage(data) {
+  if (data.applied) return [`Applicato ${data.candidate}.`, 'success'];
+  if (data.candidate) return [`Trovato ${data.candidate}: da applicare.`, 'success'];
+
+  // Rejections are shown rather than swallowed: a rebranded source and an
+  // edited page look identical from here, and only a person can tell them apart.
+  const why = (data.rejected || []).map(r => `${r.host} (${r.reason})`).join(', ');
+  const found = {
+    rejected: `Nessun dominio adottabile. Scartati: ${why}.`,
+    only_current: 'La pagina esterna riporta solo il dominio già configurato.',
+    empty: 'La pagina esterna non riporta nessun dominio.',
+    page_error: 'Impossibile leggere la pagina esterna con i domini: riprova più tardi.',
+  }[data.outcome] || '';
+
+  const current = data.current_ok
+    ? 'Il dominio attuale risponde.'
+    : data.current
+      ? `Il dominio attuale (${data.current}) non risponde come previsto.`
+      : 'Nessun dominio configurato.';
+  const kind = data.outcome === 'page_error' ? 'danger'
+    : data.current_ok ? 'success' : 'warning';
+  return [found ? `${current} ${found}` : current, kind];
+}
+
+async function loadDomainLastCheck() {
+  const el = document.getElementById('domain-last-check');
+  if (!el) return;
+  try {
+    const { last_check: last } = await api.get('/api/domain/candidate');
+    el.textContent = last
+      ? `Ultimo controllo: ${new Date(last.at * 1000).toLocaleString('it-IT')}. ${_domainCheckMessage(last)[0]}`
+      : 'Nessun controllo dall\'avvio del pannello.';
+  } catch (e) { el.textContent = ''; }
+}
+
 async function checkDomainNow() {
   const btn = document.getElementById('domain-check-btn');
   btn.disabled = true;
@@ -775,22 +813,9 @@ async function checkDomainNow() {
       _feedback('domain-recovery-feedback', errText(e, 'Controllo fallito.'), 'danger');
       return;
     }
-    if (data.applied) {
-      _feedback('domain-recovery-feedback', `Applicato ${data.candidate}.`, 'success');
-      await loadDomainStatus();
-    } else if (data.candidate) {
-      _feedback('domain-recovery-feedback', `Trovato ${data.candidate}: da applicare.`, 'success');
-    } else if (data.current_ok) {
-      _feedback('domain-recovery-feedback', 'Il dominio attuale risponde.', 'success');
-    } else {
-      // Rejections are shown rather than swallowed: a rebranded source and an
-      // edited page look identical from here, and only a person can tell them
-      // apart.
-      const why = (data.rejected || []).map(r => `${r.host} (${r.reason})`).join(', ');
-      _feedback('domain-recovery-feedback',
-        why ? `Nessun dominio adottabile. Scartati: ${why}` : 'Nessun dominio trovato.',
-        'danger');
-    }
+    _feedback('domain-recovery-feedback', ..._domainCheckMessage(data));
+    if (data.applied) await loadDomainStatus();
+    await loadDomainLastCheck();
     await loadDomainCandidate();
   } catch (e) { _feedback('domain-recovery-feedback', 'Errore di rete.', 'danger'); }
   finally { btn.disabled = false; }

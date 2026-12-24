@@ -74,6 +74,7 @@ _MIN_CHECK_INTERVAL = 600
 _lock = threading.Lock()
 _pending: dict | None = None
 _last_check_at: float | None = None
+_last_check: dict | None = None
 
 
 def _now() -> float:
@@ -215,6 +216,27 @@ def clear_pending() -> None:
         _pending = None
 
 
+def last_check() -> dict | None:
+    """How the last completed check ended, or None if none ran since startup.
+
+    Without it a null candidate means both "nothing to propose" and "never
+    looked". In memory for the same reason the candidate is.
+    """
+    with _lock:
+        return dict(_last_check) if _last_check else None
+
+
+def _remember(result: dict) -> None:
+    global _last_check
+    with _lock:
+        _last_check = {
+            "at": time.time(),
+            **{key: result[key] for key in (
+                "current", "current_ok", "outcome", "candidate", "applied", "rejected",
+            )},
+        }
+
+
 def _set_pending(candidate: dict | None) -> None:
     global _pending
     with _lock:
@@ -255,6 +277,19 @@ def run_check(force: bool = False) -> dict:
     ``force`` is the "Controlla ora" button: it bypasses the throttle and looks
     for a candidate even when the current domain is working, because an
     administrator who pressed it wants an answer rather than a shrug.
+
+    ``outcome`` says how the search for a replacement ended, because an empty
+    ``candidate`` has several causes and they call for different reactions:
+
+    - ``not_needed``: the current domain works and nobody asked to look further
+    - ``found``: a candidate passed every check
+    - ``rejected``: the page lists other hosts, none adoptable (see ``rejected``)
+    - ``only_current``: the page lists only the domain already configured
+    - ``empty``: the page was read and carries no usable link
+    - ``page_error``: the page could not be read
+
+    It is None when the throttle skipped the check. Whether the configured
+    domain works is ``current_ok``, a separate question.
     """
     global _last_check_at
 
@@ -266,6 +301,7 @@ def run_check(force: bool = False) -> dict:
         "applied": False,
         "rejected": [],
         "checked": False,
+        "outcome": None,
     }
 
     if not force:
@@ -278,6 +314,13 @@ def run_check(force: bool = False) -> dict:
         _last_check_at = _now()
     result["checked"] = True
 
+    _search_replacement(result, force)
+    _remember(result)
+    return result
+
+
+def _search_replacement(result: dict, force: bool) -> None:
+    """The body of ``run_check``: fills ``result`` in place."""
     if result["current"]:
         result["current_ok"] = verify(result["current"]) is not None
 
@@ -286,13 +329,15 @@ def run_check(force: bool = False) -> dict:
     # and nothing to anybody else.
     if result["current_ok"] and not force:
         _set_pending(None)
-        return result
+        result["outcome"] = "not_needed"
+        return
 
     try:
         candidates = fetch_candidates()
     except Exception as exc:
         logger.warning("Cannot read the domain source page: %s", exc)
-        return result
+        result["outcome"] = "page_error"
+        return
 
     for host in candidates:
         if host == result["current"]:
@@ -312,7 +357,12 @@ def run_check(force: bool = False) -> dict:
         break
 
     if result["candidate"] is None:
-        return result
+        if result["rejected"]:
+            result["outcome"] = "rejected"
+        else:
+            result["outcome"] = "only_current" if candidates else "empty"
+        return
+    result["outcome"] = "found"
 
     if _settings().get("domain_auto_apply"):
         try:
@@ -325,7 +375,7 @@ def run_check(force: bool = False) -> dict:
             )
         except RuntimeError as exc:
             logger.warning("Auto-apply of %s failed: %s", result["candidate"], exc)
-        return result
+        return
 
     _set_pending({
         "host": result["candidate"],
@@ -338,7 +388,6 @@ def run_check(force: bool = False) -> dict:
         f"Trovato «{result['candidate']}»: apri il pannello per applicarlo.",
     )
     _broadcast_candidate()
-    return result
 
 
 # ── Telling somebody ──────────────────────────────────────────────────────────

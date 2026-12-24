@@ -79,8 +79,13 @@ def get_domain_candidate():
     Readable by anyone who can read the domain: a hostname is not a secret, and
     a requester staring at a broken search benefits from being told the source
     has moved even though they cannot be the one to apply it.
+
+    ``last_check`` tells a null candidate apart from a check that never ran.
     """
-    return {"candidate": domain_recovery.pending()}
+    return {
+        "candidate": domain_recovery.pending(),
+        "last_check": domain_recovery.last_check(),
+    }
 
 
 @router.post("/check", dependencies=CAN_MANAGE)
